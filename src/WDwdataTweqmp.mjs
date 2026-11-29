@@ -1,5 +1,4 @@
 import fs from 'fs'
-import path from 'path'
 import get from 'lodash-es/get.js'
 import isestr from 'wsemi/src/isestr.mjs'
 import isbol from 'wsemi/src/isbol.mjs'
@@ -10,33 +9,14 @@ import fsIsFolder from 'wsemi/src/fsIsFolder.mjs'
 import fsCreateFolder from 'wsemi/src/fsCreateFolder.mjs'
 import fsDeleteFolder from 'wsemi/src/fsDeleteFolder.mjs'
 import fsWriteTextAtomic from 'wsemi/src/fsWriteTextAtomic.mjs'
-import getDiagBriefErr from 'wsemi/src/getDiagBriefErr.mjs'
+import chkFsResult from 'wsemi/src/chkFsResult.mjs'
+import isFileName from 'wsemi/src/isFileName.mjs'
+import isPathInside from 'wsemi/src/isPathInside.mjs'
 import WDwdataFtp from 'w-dwdata-ftp/src/WDwdataFtp.mjs'
 import parseData from './parseData.mjs'
-import isItemName from './isItemName.mjs'
 
 
-//chkFsResult, wsemi之檔案函數(fsDeleteFolder、fsWriteTextAtomic等)失敗時回傳{ error }而不拋錯, 預設處理函數須檢查回傳, 有error即拋出, 使該項判為失敗
-//拋出之錯誤訊息為固定詞彙msg, 不帶路徑、主鍵值與原錯誤訊息; 原錯誤帶系統錯誤碼(如EPERM、EBUSY、ENOSPC)者另設於code
-let chkFsResult = (r, msg) => {
-
-    //check
-    if (!r.error) {
-        return
-    }
-
-    //err
-    let err = new Error(msg)
-    let code = getDiagBriefErr(r.error).errCode
-    if (code !== undefined) {
-        err.code = code
-    }
-
-    throw err
-}
-
-
-//callFs, 呼叫Node之fs函數, 拋錯者轉為{ error }, 供chkFsResult統一轉為固定訊息
+//callFs, 呼叫可能拋錯之函數(Node之fs、wsemi之判定函數), 拋錯者轉為{ error }, 供chkFsResult統一轉為固定訊息
 let callFs = (fn) => {
     try {
         return { success: fn() }
@@ -56,7 +36,7 @@ let callFs = (fn) => {
  * 連動生成數據放置於fdResult，每一項一個資料夾`fdResult/<id>`。預設funAdd與funModify先以原子方式(先寫暫存檔再改名)寫出新結果，成功後才移除該資料夾內之其他項目，
  * 寫入失敗時既有結果完整保留
  *
- * 預設之funRemove、funAdd、funModify要求主鍵值id為單一名稱(字串化後非空、非'.'與'..'、不含'/'、反斜線與NUL；Windows上亦不可含冒號)，且`fdResult/<id>`須嚴格位於fdResult內，不符者該項列為失敗且不碰任何檔案
+ * 預設之funRemove、funAdd、funModify要求主鍵值id為單一名稱(字串化後非空、非'.'與'..'、不含'/'、反斜線與NUL；Windows上亦不可含冒號、'<'、'>'、'"'、'|'、'?'、'*'與控制字元U+0001至U+001F)，且`fdResult/<id>`須嚴格位於fdResult內，不符者該項列為失敗且不碰任何檔案
  *
  * 預設之funRemove、funAdd、funModify，其檔案操作失敗時拋出固定訊息之錯誤(不帶路徑、主鍵值與原錯誤訊息，原錯誤帶系統錯誤碼者另設於code)，該項列為失敗、下輪重試；
  * 讀取下載檔失敗時該項同樣列為失敗(錯誤為Node原生錯誤)
@@ -64,6 +44,8 @@ let callFs = (fn) => {
  * 預設之funAdd與funModify以parseData解析下載檔，內容殘缺(傳輸中斷之殘檔等)時parseData拋出checkData之固定詞彙訊息(不含內容)，該項列為失敗(其餘項照常處理)：
  * 不寫出任何結果、不動既有結果、不進fdDwCurrent、不搬入fdDwStorage，下輪重試；遠端檔案長期殘缺者每輪回報失敗。
  * 自訂funAdd與funModify若呼叫parseData，遇殘缺內容時亦同；要略過殘缺檔案而不列為失敗者，須自行try-catch或先以checkData檢測
+ *
+ * 任務紀錄資料夾(fdTaskCpSrc、fdTaskCpActualSrc)無法建立或使用時(如該位置為檔案、其紀錄檔fpHash.json位置為資料夾)，本函數回傳之Promise於建構時即reject固定訊息'invalid fdTaskCpSrc: can not be created or used as a folder'(或fdTaskCpActualSrc之同形訊息，不帶路徑)，不進行任何下載與處理(w-data-scheduler 1.0.80起)
  *
  * @param {String} st 輸入設定FTP連線資訊物件
  * @param {String} [st.transportation='FTP'] 輸入傳輸協定字串，可選'FTP'、'SFTP'，預設'FTP'
@@ -286,14 +268,14 @@ let WDwdataTweqmp = async(st, opt = {}) => {
     timeToleranceRemove = cdbl(timeToleranceRemove)
 
     //getFdItem, 以主鍵值組出該項之結果資料夾路徑fdResult/<id>, 預設之funRemove、funAdd與funModify皆須先經此取得, 且先於任何檔案操作
-    //主鍵值字串化後須通過isItemName(單一名稱; Windows另拒冒號, 口徑同w-dwdata-ftp之chkServerName.isItemName), 組出之路徑另須嚴格位於fdResult內(以path.relative判定, 不比字串前綴); 不符者拋固定訊息(不回顯主鍵值)
+    //主鍵值字串化後須通過wsemi之isFileName(單一名稱; 平台依執行環境, Windows另拒冒號、'<'、'>'、'"'、'|'、'?'、'*'與控制字元), 組出之路徑另須通過wsemi之isPathInside(嚴格位於fdResult內, 不比字串前綴); 不符者拋固定訊息(不回顯主鍵值)
     let getFdItem = (v) => {
 
         //id
         let id = String(v.id)
 
         //check
-        if (!isItemName(id)) {
+        if (!isFileName(id)) {
             throw new Error('invalid id: must be a single file or folder name')
         }
 
@@ -301,15 +283,14 @@ let WDwdataTweqmp = async(st, opt = {}) => {
         let fd = `${fdResult}/${id}`
 
         //check, 名稱檢查之外再核對組出之路徑(如fdResult為磁碟機相對路徑'C:'時, 組出之路徑落在磁碟根目錄)
-        let rel = path.relative(fdResult, fd)
-        if (rel === '' || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
+        if (!isPathInside(fdResult, fd)) {
             throw new Error('invalid id: result folder must be inside fdResult')
         }
 
         return fd
     }
 
-    //removeOthers, 移除資料夾fd內名稱不為nameKeep之全部項目: 資料夾遞迴刪除, 檔案與連結只移除本身(不跟隨連結), 任一失敗即拋出
+    //removeOthers, 移除資料夾fd內名稱不為nameKeep之全部項目: 實體資料夾(wsemi之fsIsFolder)遞迴刪除, 檔案與連結只移除本身(不跟隨連結), 任一失敗即拋出
     let removeOthers = (fd, nameKeep) => {
         let msg = 'failed to remove old result files'
 
@@ -324,13 +305,15 @@ let WDwdataTweqmp = async(st, opt = {}) => {
                 continue
             }
 
-            //lstatSync, 取得項目本身之型別(不跟隨連結)
+            //lstatSync, 取得項目本身之狀態(不跟隨連結), 取不到者判為移除失敗
             let fp = `${fd}/${name}`
-            let rSt = callFs(() => fs.lstatSync(fp))
-            chkFsResult(rSt, msg)
+            let st = chkFsResult(callFs(() => fs.lstatSync(fp)), msg)
 
-            if (rSt.success.isDirectory()) {
+            if (chkFsResult(callFs(() => fsIsFolder(fp)), msg)) {
                 chkFsResult(fsDeleteFolder(fp), msg)
+            }
+            else if (st.isDirectory()) { //lstat回報為資料夾而非實體資料夾者(掛載點型目錄連結), unlinkSync不能移除, 以不遞迴之rmdirSync只移除連結本身
+                chkFsResult(callFs(() => fs.rmdirSync(fp)), msg)
             }
             else {
                 chkFsResult(callFs(() => fs.unlinkSync(fp)), msg)
@@ -372,25 +355,25 @@ let WDwdataTweqmp = async(st, opt = {}) => {
 
         let fd = getFdItem(v)
 
-        //st, 以lstat取得目標本身之狀態(不跟隨連結), 目標不存在視為已刪除; 取不到狀態者判為刪除失敗
-        let st = null
+        let msg = 'failed to delete result folder'
+
+        //lstatSync, 取目標本身(不跟隨連結)判定是否存在: 不存在視為已刪除; 取不到狀態者判為刪除失敗(不以wsemi之fsExists判定: 其取不到狀態時回false)
         try {
-            st = fs.lstatSync(fd)
+            fs.lstatSync(fd)
         }
         catch (err) {
             if (err.code === 'ENOENT' || err.code === 'ENOTDIR') {
                 return
             }
-            chkFsResult({ error: err }, 'failed to delete result folder')
+            chkFsResult({ error: err }, msg)
         }
 
-        //check, 存在而非實體資料夾(檔案、符號連結、目錄連結, 含目標不存在者)時不刪除亦不跟隨連結, 該項判為失敗
-        //須先自行判定: fsDeleteFolder對目標不存在之連結回傳成功而連結仍在
-        if (!st.isDirectory()) {
-            throw new Error('failed to delete result folder')
+        //check, 存在而非實體資料夾(檔案、符號連結、目錄連結含目標不存在者、掛載點型目錄連結)時不刪除亦不跟隨連結, 該項判為失敗
+        if (!chkFsResult(callFs(() => fsIsFolder(fd)), msg)) {
+            throw new Error(msg)
         }
 
-        chkFsResult(fsDeleteFolder(fd), 'failed to delete result folder')
+        chkFsResult(fsDeleteFolder(fd), msg)
 
     }
     if (!isfun(funRemove)) {

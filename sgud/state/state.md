@@ -20,14 +20,17 @@
 
 ## 預設處理函數之檔案操作與主鍵值(`WDwdataTweqmp`,2026-11-29)
 
-- **現況**:預設 `funRemove`、`funAdd`、`funModify` 檢查檔案操作之錯誤,失敗拋固定詞彙(帶系統錯誤碼);失敗項列 `failed`、下輪重試.預設 `funAdd`、`funModify` 原子寫入新結果、成功後才移除舊項目,不另存副本;預設 `funRemove` 不跟隨連結,非實體資料夾列 `failed`;主鍵值須為單一名稱(Windows 另不含冒號,判定於 `src/isItemName.mjs`,與 w-dwdata-ftp 之同名判定各一份,所依賴之 1.1.51 未提供)且結果路徑位於 `fdResult` 內.選項 `fdResultTemp` 已移除(傳入時忽略),本套件不提供 `funAfterStart`、`funBeforeEnd`.行為改變載於 README〈Breaking changes〉.
-- **對應規則**:R-FSE-01~05、R-ID-01.
-- **測試**:`test/unit-fsError.test.mjs`(本機假 FTP 伺服器;真實檔案系統狀況與 `fs` 替身製造失敗)、`test/unit-itemId.test.mjs`.Windows 無建立符號連結權限時,檔案符號連結之 1 案略過(目錄連結與懸空連結案以 junction 涵蓋).
+- **現況**:預設 `funRemove`、`funAdd`、`funModify` 檢查檔案操作之錯誤,失敗拋固定詞彙(帶系統錯誤碼);失敗項列 `failed`、下輪重試.預設 `funAdd`、`funModify` 原子寫入新結果、成功後才移除舊項目,不另存副本;預設 `funRemove` 不跟隨連結,非實體資料夾(含 Windows 掛載點型目錄連結)列 `failed`;主鍵值須為單一名稱(Windows 另不含冒號、`<` `>` `"` `|` `?` `*` 與控制字元)且結果路徑位於 `fdResult` 內.判定用 wsemi(1.9.86 起)之 `isFileName`、`isPathInside`、`chkFsResult`、`fsIsFolder`,本套件不留自寫之同類判定.選項 `fdResultTemp` 已移除(傳入時忽略),本套件不提供 `funAfterStart`、`funBeforeEnd`.任務紀錄資料夾無法建立或使用時建構即 reject 固定訊息(依賴 w-data-scheduler 1.0.80).行為改變載於 README〈Breaking changes〉.
+- **對應規則**:R-FSE-01~06、R-ID-01.
+- **測試**:`test/unit-fsError.test.mjs`(本機假 FTP 伺服器;真實檔案系統狀況與 `fs` 替身製造失敗;掛載點型目錄連結案僅 Windows,建立方法 `test/lib/mountLink.mjs`)、`test/unit-itemId.test.mjs`.Windows 無建立符號連結權限時,檔案符號連結之 1 案略過(目錄連結與懸空連結案以 junction 涵蓋).
 - **已知缺口(未修)**:
-  - 建構期 7 處 `fsCreateFolder` 不看回傳.各資料夾位置被檔案占用時:`fdDwStorageTemp`、`fdDwStorage`、`fdDwAttime` 於下載階段取消本輪;`fdDwCurrent` 於結束階段記 error、項目每輪重做;`fdResult` 逐項列 `failed`;`fdTagRemove` 僅刪除防抖啟用時使用(未啟用者無作用);**`fdTaskCpActualSrc`、`fdTaskCpSrc` 全程無任何錯誤、各項照列成功**(任務狀態寫入失敗被 wsemi `fsTaskCp` 吞掉,屬 wsemi／排程器,另案).
-  - `srLog.error` 回傳被 reject 之 Promise 時,逐項失敗之紀錄成為未處理之 reject(w-data-scheduler 之行為,見 `sgud/feedback/feedback.md`).
+  - 建構期 7 處 `fsCreateFolder` 不看回傳.各資料夾位置被檔案占用時:`fdDwStorageTemp`、`fdDwStorage`、`fdDwAttime` 於下載階段取消本輪;`fdDwCurrent` 於結束階段記 error、項目每輪重做;`fdResult` 逐項列 `failed`;`fdTagRemove` 僅刪除防抖啟用時使用(未啟用者無作用);`fdTaskCpActualSrc`、`fdTaskCpSrc` 於建構時 reject(R-FSE-06).
+  - 掛載點型目錄連結指向同一上層資料夾內之他項者,wsemi 之判定不視為連結(wsemi `fsIsFolder` 之判定範圍).
+  - 預設 `funDownload`(w-dwdata-ftp 1.1.55):遠端檔名不合名稱檢查者(含 Windows 建不出之字元)不下載,只記 `srLog.error`;有其他檔成功時該類檔不列入本輪結果之 `failed`,全部被拒時本輪取消(屬 w-dwdata-ftp 之設計).
 
 ## 最近一次驗證
 
+- 2026-11-29(配合排程器建構期拋錯):基準版本 1.1.51(`package.json` 僅依賴升版);依賴 w-dwdata-ftp 1.1.55、w-dwdata-builder 1.1.49、w-data-scheduler 1.0.80、w-ftp 1.0.85、wsemi 1.9.86;Node 24、Windows;全套 110 案:109 通過、1 略過(檔案符號連結案)、0 失敗;非 Windows 實機未跑;詳見該輪修正報告.
+- 2026-11-29(判定改用 wsemi):基準版本 1.1.51(`package.json` 僅 wsemi 升版);依賴 wsemi 1.9.86、w-dwdata-ftp 1.1.54、w-data-scheduler 1.0.79、w-dwdata-builder 1.1.48、w-ftp 1.0.84;Node 24、Windows;全套 107 案:106 通過、1 略過(檔案符號連結案)、0 失敗;非 Windows 實機未跑(平台以參數與改寫 `process.platform` 注入);詳見該輪修正報告.
 - 2026-11-29:基準版本 1.1.49(`package.json` 未改);依賴 w-dwdata-ftp 1.1.51、w-data-scheduler 1.0.78、wsemi 1.9.84;Node 24、Windows;全套 94 案:93 通過、1 略過(檔案符號連結案)、0 失敗;非 Windows 實機未跑(冒號於非 Windows 之判定以參數注入測);詳見該日各輪修正報告.
 - 2026-11-26:基準版本 1.1.39;依賴 w-dwdata-ftp 1.1.40、wsemi 1.9.78;全套 61 案通過(既有 21、新增 40);詳見該輪修正報告.

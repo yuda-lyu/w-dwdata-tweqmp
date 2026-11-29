@@ -38,30 +38,31 @@
 
 | 規則 | 內容 | 狀態 | 測試 |
 |---|---|---|---|
-| R-ID-01 | 預設 `funRemove`、`funAdd`、`funModify` 以主鍵值組本機路徑一律經 `getFdItem`,且先於任何檔案操作:主鍵值字串化後須通過 `isItemName`(`src/isItemName.mjs`:單一名稱——非空、非 `.`、非 `..`、不含 `/`、反斜線與 NUL;Windows 另不含冒號;口徑同 w-dwdata-ftp `chkServerName.isItemName`;主控 2026-11-29 裁定不另拒尾端之點或空白與保留裝置名),另組出之路徑須嚴格位於 `fdResult` 內(`path.relative` 非空、非 `..` 路徑段起首、非絕對路徑;以段判定,點起首之一般名稱照常);不符者拋固定訊息(`invalid id: …`,不回顯主鍵值),該項列 `failed`,不碰任何檔案.平台以參數注入(預設 `process.platform`) | 已做 | `test/unit-itemId.test.mjs`(含冒號之案僅 Windows 執行;非 Windows 之行為以參數注入驗證) |
+| R-ID-01 | 預設 `funRemove`、`funAdd`、`funModify` 以主鍵值組本機路徑一律經 `getFdItem`,且先於任何檔案操作:主鍵值字串化(`String`)後須通過 wsemi 之 `isFileName`(平台用其預設 `process.platform`,不給 `win32Strict`:單一名稱——非空、非 `.`、非 `..`、不含 `/`、反斜線與 NUL;Windows 另不含冒號、`<` `>` `"` `\|` `?` `*` 與控制字元 U+0001~U+001F;主控 2026-11-29 裁定不另拒尾端之點或空白與保留裝置名),另組出之路徑須通過 wsemi 之 `isPathInside`(嚴格位於 `fdResult` 內;以路徑段判定,點起首之一般名稱照常);不符者拋固定訊息(`invalid id: …`,不回顯主鍵值),該項列 `failed`,不碰任何檔案、不取消本輪(其他項照常).本套件不自寫同類判定 | 已做 | `test/unit-itemId.test.mjs`(含冒號、Windows 禁用字元之案僅 Windows 執行;非 Windows 之行為以 `isFileName` 之 `platform` 參數與改寫 `process.platform` 兩種注入驗證) |
 
-盤點:`git grep -nE "getFdItem|isItemName" -- src`(判定只此一份;三個預設函數皆經 `getFdItem`,`saveResult` 涵蓋 `funAdd`、`funModify`,其讀下載檔之路徑於 `getFdItem` 通過後才組;結果檔名取自 `parseData` 之 id,由 R-CHECK-02 保證為 14 位數字).
+盤點:`git grep -nE "getFdItem|isFileName|isPathInside" -- src`(三個預設函數皆經 `getFdItem`,`saveResult` 涵蓋 `funAdd`、`funModify`,其讀下載檔之路徑於 `getFdItem` 通過後才組;結果檔名取自 `parseData` 之 id,由 R-CHECK-02 保證為 14 位數字).
 
 ## R-FSE 預設處理函數之檔案操作錯誤(`src/WDwdataTweqmp.mjs`)
 
 | 規則 | 內容 | 狀態 | 測試 |
 |---|---|---|---|
-| R-FSE-01 | 預設處理函數呼叫 wsemi 之檔案函數(`fsCreateFolder`、`fsDeleteFolder`、`fsWriteTextAtomic`,失敗時回 `{ error }` 而不拋錯)一律經 `chkFsResult` 檢查;移除舊項目所用之 Node `fs` 呼叫經 `callFs` 轉為同形後檢查.有 error 即拋固定詞彙(`failed to create result folder`、`failed to write result file`、`failed to remove old result files`、`failed to delete result folder`),不帶路徑、id 與原錯誤訊息、不附 `cause`;原錯誤帶系統錯誤碼者設於 `code`.讀下載檔(`fs.readFileSync`)失敗照原生錯誤拋出 | 已做 | `test/unit-fsError.test.mjs` |
+| R-FSE-01 | 預設處理函數呼叫 wsemi 之檔案函數(`fsCreateFolder`、`fsDeleteFolder`、`fsWriteTextAtomic`,失敗時回 `{ error }` 而不拋錯)一律經 wsemi 之 `chkFsResult` 檢查(本套件不留本地複本);移除舊項目所用之 Node `fs` 呼叫與資料夾判定 `fsIsFolder`(取狀態被拒時可拋錯)經 `callFs` 轉為同形後檢查(`saveResult` 建立結果資料夾前之 `fsIsFolder` 不在此列).有 error 即拋固定詞彙(`failed to create result folder`、`failed to write result file`、`failed to remove old result files`、`failed to delete result folder`),不帶路徑、id 與原錯誤訊息、不附 `cause`;原錯誤帶系統錯誤碼者設於 `code`.讀下載檔(`fs.readFileSync`)失敗照原生錯誤拋出 | 已做 | `test/unit-fsError.test.mjs` |
 | R-FSE-02 | 逐項函數(`funRemove`、`funAdd`、`funModify`)失敗:該項列 `failed`、不進 `fdDwCurrent`、不搬入 `fdDwStorage`(下輪重試),同輪其餘項照常;本套件不提供階段函數(`funAfterStart`、`funBeforeEnd`) | 已做 | 同上 |
-| R-FSE-03 | 預設 `funAdd`、`funModify` **先寫成功、再移除舊項目**:以 `fsWriteTextAtomic`(暫存檔再改名)寫出新結果,成功後才移除結果資料夾內新結果以外之全部項目(`removeOthers`:資料夾遞迴刪除,檔案與連結只移除本身);寫入失敗(含寫到一半)時舊結果逐位元組不變、不留暫存檔;移除失敗者該項列 `failed`(新結果已寫入、舊項目可能仍在,下輪重試).不另存舊結果副本(主控 2026-11-29 裁定) | 已做 | 同上 |
+| R-FSE-03 | 預設 `funAdd`、`funModify` **先寫成功、再移除舊項目**:以 `fsWriteTextAtomic`(暫存檔再改名)寫出新結果,成功後才移除結果資料夾內新結果以外之全部項目(`removeOthers`:是否實體資料夾以 wsemi `fsIsFolder` 判定,實體資料夾遞迴刪除;其餘只移除本身——檔案、符號連結、一般目錄連結用 `unlinkSync`,`lstat` 回報為資料夾而非實體資料夾者(Windows 掛載點型目錄連結)用不遞迴之 `rmdirSync`);寫入失敗(含寫到一半)時舊結果逐位元組不變、不留暫存檔;移除失敗者該項列 `failed`(新結果已寫入、舊項目可能仍在,下輪重試).不另存舊結果副本(主控 2026-11-29 裁定) | 已做 | 同上 |
 | R-FSE-05 | 選項 `fdResultTemp` 已移除(主控 2026-11-29 裁定):不建立、不清空任何暫存結果資料夾;使用端傳入時與其他未知選項同樣忽略(其指向之資料夾、檔案或連結不受影響) | 已做 | 同上(「傳入已移除之選項」案) |
-| R-FSE-04 | 預設 `funRemove` 以 `fs.lstatSync` 判定目標本身(不跟隨連結):不存在(`ENOENT`、`ENOTDIR`)視為已刪除;取不到狀態、或存在而非實體資料夾(檔、符號連結、目錄連結含目標不存在者)拋 `failed to delete result folder` 且不刪、不跟隨連結;實體資料夾才呼叫 `fsDeleteFolder` 並檢查回傳(`fsDeleteFolder` 對目標不存在之連結回傳成功而連結仍在,故不可只靠其回傳) | 已做 | 同上 |
+| R-FSE-04 | 預設 `funRemove` 以 `fs.lstatSync` 判定目標本身是否存在(不跟隨連結):不存在(`ENOENT`、`ENOTDIR`)視為已刪除,取不到狀態者拋 `failed to delete result folder`(不用 wsemi `fsExists`:其取不到狀態時回 false,會把失敗判為已刪除);存在而 wsemi `fsIsFolder` 判非實體資料夾(檔、符號連結、目錄連結含目標不存在者、掛載點型目錄連結)拋同一訊息且不刪、不跟隨連結;實體資料夾才呼叫 `fsDeleteFolder` 並檢查回傳 | 已做 | 同上(掛載點型案僅 Windows) |
+| R-FSE-06 | 任務紀錄資料夾(`fdTaskCpSrc`、`fdTaskCpActualSrc`)無法建立或使用時(含紀錄檔位置為資料夾),`WDwdataTweqmp` 回傳之 Promise 於建構時 reject 固定訊息(`invalid fdTaskCpSrc: can not be created or used as a folder`、`fdTaskCpActualSrc` 同形;不帶路徑),不建立事件流程、不呼叫 `funDownload`、不改動 `fdDwCurrent`;本套件不包裝、不轉成事件.其後紀錄讀寫失敗或內容異常者該項列 `failed`.下載階段之工作資料夾(`fdDwStorageTemp`、`fdDwStorage`、`fdDwAttime`)為指向其上層以外之掛載點型目錄連結時,預設下載之本輪取消.以上行為由 w-data-scheduler(1.0.80 起)、w-dwdata-ftp 與 wsemi(1.9.86 起)提供,README〈Breaking changes〉與 JSDoc 載明 | 已做(依賴行為) | `test/unit-fsError.test.mjs`(任務紀錄資料夾 4 案、下載階段工作資料夾案) |
 
-站點全集(`src/WDwdataTweqmp.mjs` 之檔案操作呼叫;盤點指令 `git grep -nE "fs(Create|Delete)Folder\(|fsWriteTextAtomic\(|callFs\(" -- src`):
+站點全集(`src/WDwdataTweqmp.mjs` 之檔案操作呼叫;盤點指令 `git grep -nE "fs(IsFolder|CreateFolder|DeleteFolder)\(|fsWriteTextAtomic\(|callFs\(|fs\.[a-zA-Z]+Sync\(" -- src`):
 
 | 位置 | 呼叫 | 檢查 |
 |---|---|---|
-| 建構期(`fdDwStorageTemp`、`fdDwStorage`、`fdDwAttime`、`fdDwCurrent`、`fdResult`、`fdTaskCpActualSrc`、`fdTaskCpSrc`) | `fsCreateFolder` ×7 | 未檢查(非處理函數;現況與缺口見 `sgud/state/state.md`) |
-| `funRemoveDef` | `fsDeleteFolder` | `chkFsResult`(另有 `getFdItem` 與 lstat 守衛) |
-| `saveResult`(`funAdd`、`funModify`) | `fsCreateFolder`、`fsWriteTextAtomic` | `chkFsResult` |
-| `removeOthers` | `readdirSync`、`lstatSync`、`unlinkSync`(經 `callFs`)、`fsDeleteFolder` | `chkFsResult` |
+| 建構期(`fdDwStorageTemp`、`fdDwStorage`、`fdDwAttime`、`fdDwCurrent`、`fdResult`、`fdTaskCpActualSrc`、`fdTaskCpSrc`) | `fsIsFolder`、`fsCreateFolder` ×7 | 未檢查(非處理函數;現況與缺口見 `sgud/state/state.md`) |
+| `funRemoveDef` | `lstatSync`(是否存在)、`fsIsFolder`(經 `callFs`)、`fsDeleteFolder` | `chkFsResult`(另有 `getFdItem` 守衛) |
+| `saveResult`(`funAdd`、`funModify`) | `readFileSync`、`fsIsFolder`、`fsCreateFolder`、`fsWriteTextAtomic` | `fsCreateFolder`、`fsWriteTextAtomic` 經 `chkFsResult` |
+| `removeOthers` | `readdirSync`、`lstatSync`、`fsIsFolder`、`rmdirSync`、`unlinkSync`(皆經 `callFs`)、`fsDeleteFolder` | `chkFsResult` |
 
-`fsIsFolder`(回布林)非 `{ error }` 形.預設 `funDownload`、`funGetCurrent` 由 w-dwdata-ftp 提供,其檔案操作不在本套件.
+預設 `funDownload`、`funGetCurrent` 由 w-dwdata-ftp 提供,其檔案操作不在本套件.
 
 ## R-DOC 文件
 

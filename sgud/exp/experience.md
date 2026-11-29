@@ -25,8 +25,24 @@
 - Windows(NTFS)上含冒號之名稱未必是同名之新項目(磁碟代號、資料流寫法),只擋分隔字元與 `..` 之名稱檢查不足,以名稱組本機路徑前須另拒冒號;非 Windows 之冒號為一般字元,判定以平台參數注入即可在單一平台測兩種行為.Node 24 之 `fs` 對尾端之點或空白與保留裝置名照原名處理.
 - 增量模式(`useExpandOnOldFiles`)下,預設 `funGetCurrent` 讀 `fdDwStorage`,新清單含儲存區既有檔,故預設流程不會觸發 `funRemove`;測 `funRemove` 須自訂 `funGetCurrent`(例如讀 `fdDwCurrent`)使目標僅存於既有清單.排程器於新清單為空時直接取消(`no data`),自訂 `funDownload` 回空陣列無法測刪除.
 
+## 判定改用 wsemi(2026-11-29,wsemi 1.9.86)
+
+- `isFileName`(預設平台)比舊本地判定多拒 Windows 之 `<` `>` `"` `|` `?` `*` 與控制字元;舊版之預設 `funRemove` 對這類主鍵值因 `lstat` 回不存在而記為已刪除.主鍵值先 `String` 轉字串再傳入(`isFileName` 對非字串、非有限數字回 false,不轉字串會改變行為).
+- Windows 掛載點型目錄連結(junction 指向磁碟區 GUID 路徑):`lstat` 回報為資料夾,`fsIsFolder` 回 false,`fsDeleteFolder` 拒絕,`unlinkSync` 回 `EPERM`,不遞迴之 `rmdirSync` 只移除連結本身.改以 `fsIsFolder` 判定後,「非資料夾即 `unlinkSync`」之分支要另處理此型,否則該項每輪失敗.
+- `fsDeleteFolder` 本身已拒非實體資料夾,`funRemove` 之前置判定與之互為備援:改回舊判定之變異在行為上等價,只能以「只把 `fsDeleteFolder` 導向舊版」之組合證明前置判定獨立有效.
+- 升級共用之 wsemi 會改到依賴套件之行為(任務狀態紀錄改為失敗即拋,排程器因而取消整輪或列逐項失敗);只比對本套件改動看不到,須以舊版依賴跑同一組情境對照:`module.registerHooks` 把 `wsemi/src/` 之匯入導向 `npm pack` 解開之舊版,不必複製 `node_modules`.
+- 建立掛載點型目錄連結之測試方法見 `test/lib/mountLink.mjs`;清除資料夾前以不遞迴之 `rmdirSync` 逐一拆除.
+- 以改寫 `process.platform`(`Object.defineProperty`,`finally` 還原)可在單一平台驗兩種主鍵值行為;只驗到判定層,真實檔案系統仍是執行平台者,故該案只用預設 `funRemove` 之不存在項.
+
+## 依賴建構期拋錯(2026-11-29,w-data-scheduler 1.0.80)
+
+- 任務紀錄資料夾不可用時,拋錯由排程器建構期經 w-dwdata-builder、w-dwdata-ftp 原樣傳到本套件工廠函數(async),對外為 reject 之 Promise;本套件不包裝.測此形:先斷言呼叫不同步拋錯且回傳 Promise,再比對錯誤之訊息、`code`、`cause` 與自有鍵;「未建立事件流程」以 `funDownload`、`srLog` 之呼叫數於短觀察窗後為 0 判定.
+- 依賴改版使舊契約之案必紅時,以 `module.registerHooks` 把該依賴之匯入導向 `npm pack` 解開之舊版,即可驗改寫後之案對舊依賴為紅.
+- `srLog` 回傳被 reject 之 Promise 於 w-data-scheduler 1.0.79 起已接住(本機實測無未處理之 reject),先前所記之缺口已不適用.
+
 ## 測試
 
+- 讓全部項目失敗之變異(如判定引數對調)會使各案等到逾時;變異批次須給短的單案逾時與行程逾時,否則記為未判定.
 - 以 `node:test` 之 `mock.method(fs, ...)` 對指定路徑製造系統錯誤時,測試自身之讀取(走訪資料夾之 `lstatSync` 等)也會命中替身;對讀取類函數以呼叫次數上限(只擋第 1 次)限定.
 - 建立目錄連結之測試用 `fs.symlinkSync(target, path, 'junction')`(Windows 免權限);清除資料夾前先逐一 `unlinkSync` 其下之連結,不遞迴穿過.
 - 測試之臨時資料夾放 `test/_tmp/<案名>/`(已 gitignore),測完由測試自己刪除;假 FTP 伺服器 port 給 0.

@@ -3,14 +3,14 @@ import path from 'path'
 import _ from 'lodash-es'
 import w from 'wsemi'
 import assert from 'assert'
+import isFileName from 'wsemi/src/isFileName.mjs'
 import WDwdataTweqmp from '../src/WDwdataTweqmp.mjs'
 import parseData from '../src/parseData.mjs'
-import isItemName from '../src/isItemName.mjs'
 import genEqContent from './lib/genEqContent.mjs'
 
 
-//規格(sgud/rule/rulebook.md之R-ID): 預設funRemove、funAdd、funModify以主鍵值組結果路徑前, 要求主鍵值字串化後為單一名稱(非空、非'.'與'..'、不含'/'、反斜線與NUL; Windows上亦不含冒號), 且組出之路徑嚴格位於fdResult內;
-//不符者該項列failed(固定訊息, 不回顯主鍵值)、不碰任何檔案; 符合者照常處理
+//規格(sgud/rule/rulebook.md之R-ID): 預設funRemove、funAdd、funModify以主鍵值組結果路徑前, 要求主鍵值字串化後為單一名稱(非空、非'.'與'..'、不含'/'、反斜線與NUL; Windows上亦不含冒號、< > " | ? * 與控制字元U+0001至U+001F; 判定為wsemi之isFileName, 平台依執行環境), 且組出之路徑嚴格位於fdResult內(wsemi之isPathInside);
+//不符者該項列failed(固定訊息, 不回顯主鍵值)、不碰任何檔案、不取消本輪(其他項照常處理); 符合者照常處理
 //以自訂funDownload與funGetCurrent指定主鍵值, 不連任何服務; 結果資料夾置於深層, 其周圍放置旁檔, 比對整棵夾具快照
 describe('itemId', function() {
 
@@ -28,6 +28,9 @@ describe('itemId', function() {
 
     //idsColon, 含冒號者(含磁碟代號與NTFS資料流寫法), 僅Windows不符限制
     let idsColon = ['x:y', 'keep::$INDEX_ALLOCATION', 'keep:$I30:$INDEX_ALLOCATION', 'keep:s', 's3.txt::$DATA', '..::$INDEX_ALLOCATION', 'C:']
+
+    //idsWinChar, 含Windows檔名不允許之字元者(各字元1筆, 控制字元取兩端與中間值), 僅Windows不符限制; 各筆相異且不含冒號
+    let idsWinChar = ['a<1', 'b>2', 'c"3', 'd|4', 'e?5', 'f*6', 'g\u00017', 'h\t8', 'i\n9', 'j\u001f0']
 
     //cOf, 各主鍵值各版本之下載檔內容(觀測時間與測站值相異)
     let cOf = (i, ver) => {
@@ -188,7 +191,7 @@ describe('itemId', function() {
     _.each({ add: 'funAdd', modify: 'funModify', remove: 'funRemove' }, (nameFun, mode) => {
         it(`test itemId: 預設${nameFun}遇含冒號之主鍵值時, 各項列failed且結果夾內其他項目與上層不變(僅Windows)`, async function() {
             if (process.platform !== 'win32') {
-                this.skip() //非Windows上冒號為合法檔名字元, 由isItemName之平台參數案驗證
+                this.skip() //非Windows上冒號為合法檔名字元, 由isFileName之平台參數案驗證
             }
             let env = initEnv(`colon-${mode}`)
             let before = snap(env.fdOuter)
@@ -198,12 +201,105 @@ describe('itemId', function() {
         })
     })
 
-    it('test isItemName: 冒號僅Windows拒收, 非Windows照舊可用; 其餘限制各平台一致(平台以參數注入, 預設為執行平台)', function() {
-        let pick = (id) => [id, isItemName(id, 'linux'), isItemName(id, 'darwin'), isItemName(id, 'win32')]
-        for (let id of [...idsColon, 'a:', ':']) {
+    //idGood, 與不符限制之項同輪處理之一般項
+    let idGood = '310009-townshipInt-All.txt'
+
+    //resFolderOf, fdResult內某項處理後之預期快照內容
+    let resFolderOf = (id, c) => {
+        let eq = parseData(c)
+        return { [id]: '<dir>', [`${id}/${eq.id}.json`]: JSON.stringify(eq) }
+    }
+
+    _.each({ add: 'funAdd', modify: 'funModify', remove: 'funRemove' }, (nameFun, mode) => {
+        it(`test itemId: 預設${nameFun}遇含Windows禁用字元之主鍵值時, 各項列failed(固定訊息)且不碰任何檔案, 不取消本輪, 同輪一般項照常(僅Windows)`, async function() {
+            if (process.platform !== 'win32') {
+                this.skip() //非Windows上此類字元為合法檔名字元, 由平台參數案與平台注入案驗證
+            }
+            let env = initEnv(`winchar-${mode}`)
+            let cNew = cOf(0, 6)
+            if (mode !== 'add') {
+                fs.mkdirSync(`${env.fds.fdResult}/${idGood}`)
+                fs.writeFileSync(`${env.fds.fdResult}/${idGood}/old.json`, 'old', 'utf8')
+            }
+            let before = snap(env.fds.fdResult)
+            let beforeOuter = snap(env.fdOuter)
+
+            //一般項排在不符限制之項之後, 使任一項之失敗中止本輪時可被觀察
+            let ids = [...idsWinChar, idGood]
+            let args = {
+                add: { cur: [keeper], att: [keeper, ...toItems(ids, 'new')], srcs: [[idGood, cNew]] },
+                modify: { cur: [keeper, ...toItems(ids, 'old')], att: [keeper, ...toItems(ids, 'new')], srcs: [[idGood, cNew]] },
+                remove: { cur: [keeper, ...toItems(ids, 'old')], att: [keeper] },
+            }[mode]
+            let r = await run(env, args)
+
+            assert.strict.deepEqual(r.res.msgCancel, '')
+            assert.strict.deepEqual(r.res.success, { add: [], modify: [], remove: [], [mode]: [idGood] })
+            let sortById = (vs) => _.sortBy(vs, 'id')
+            assert.strict.deepEqual(sortById(r.res.failed), sortById(idsWinChar.map((id) => ({ id, mode, event: evNames[mode].event, msg: evNames[mode].msgFail }))))
+            assert.strict.deepEqual(sortById(r.evs.filter((v) => v.type === 'error')), sortById(idsWinChar.map((id) => ({ type: 'error', event: evNames[mode].event, id, msg: msgName }))))
+
+            let expected = mode === 'remove' ? _.omit(before, [idGood, `${idGood}/old.json`]) : { ..._.omit(before, [`${idGood}/old.json`]), ...resFolderOf(idGood, cNew) }
+            assert.strict.deepEqual(snap(env.fds.fdResult), expected)
+            //結果資料夾以外之周圍項目不變
+            let outside = (s) => _.omitBy(s, (v, k) => k === 'L2/result' || k.startsWith('L2/result/'))
+            assert.strict.deepEqual(outside(snap(env.fdOuter)), outside(beforeOuter))
+        })
+    })
+
+    //withPlatform, 於fn執行期間將process.platform改為p(本套件之主鍵值檢查依process.platform取平台), 結束後還原
+    let withPlatform = async(p, fn) => {
+        let desc = Object.getOwnPropertyDescriptor(process, 'platform')
+        Object.defineProperty(process, 'platform', { ...desc, value: p })
+        try {
+            return await fn()
+        }
+        finally {
+            Object.defineProperty(process, 'platform', desc)
+        }
+    }
+
+    it('test itemId: 主鍵值檢查之平台依process.platform: 注入linux時含Windows禁用字元與冒號者通過檢查(預設funRemove視不存在為已刪除), 注入win32時列failed', async function() {
+        let ids = ['a<1', 'e?5', 'x:y']
+        let real = process.platform
+
+        let env = initEnv('platform')
+        let before = snap(env.fdOuter)
+        let args = { cur: [keeper, ...toItems(ids, 'old')], att: [keeper] }
+
+        let rPosix = await withPlatform('linux', () => run(env, args))
+        assert.strict.deepEqual([...rPosix.res.success.remove].sort(), [...ids].sort())
+        assert.strict.deepEqual(rPosix.res.failed, [])
+        assert.strict.deepEqual(snap(env.fdOuter), before)
+
+        let rWin = await withPlatform('win32', () => run(env, args))
+        chkAllFail(rWin, 'remove', ids, msgName)
+        assert.strict.deepEqual(snap(env.fdOuter), before)
+
+        assert.strict.deepEqual(process.platform, real)
+    })
+
+    it('test itemId: 尾端之點或空白與保留裝置名之主鍵值於Windows亦不另拒(僅以預設funRemove之不存在項驗判定, 不建立此類名稱)', async function() {
+        let ids = ['x.', 'x ', 'CON', 'nul.txt']
+        let env = initEnv('notStrict')
+        let before = snap(env.fdOuter)
+
+        let r = await withPlatform('win32', () => run(env, { cur: [keeper, ...toItems(ids, 'old')], att: [keeper] }))
+        assert.strict.deepEqual([...r.res.success.remove].sort(), [...ids].sort())
+        assert.strict.deepEqual(r.res.failed, [])
+        assert.strict.deepEqual(snap(env.fdOuter), before)
+    })
+
+    it('test isFileName: 冒號與Windows禁用字元僅Windows拒收, 非Windows照舊可用; 其餘限制各平台一致(平台以參數注入, 預設為執行平台)', function() {
+        let pick = (id) => [id, isFileName(id, { platform: 'linux' }), isFileName(id, { platform: 'darwin' }), isFileName(id, { platform: 'win32' })]
+        for (let id of [...idsColon, 'a:', ':', ...idsWinChar, '<', '>', '"', '|', '?', '*', '\u0001', '\u001f']) {
             assert.strict.deepEqual(pick(id), [id, true, true, false])
         }
         for (let id of idsOk) {
+            assert.strict.deepEqual(pick(id), [id, true, true, true])
+        }
+        //禁用範圍之外之相鄰字元各平台皆可用(U+0020空白、U+007F、U+0080, 及其他標點)
+        for (let id of ['a b', 'a\u007fb', 'a\u0080b', 'a\'b', 'a;b', 'a=b', 'a(b)', 'a#%&{}$!@+`~b']) {
             assert.strict.deepEqual(pick(id), [id, true, true, true])
         }
         //尾端之點或空白與保留裝置名不另拒(僅驗判定, 不於磁碟建立此類名稱)
@@ -213,10 +309,8 @@ describe('itemId', function() {
         for (let id of ['', ...idsBad]) {
             assert.strict.deepEqual(pick(id), [id, false, false, false])
         }
-        for (let id of [undefined, null, 1, ['a']]) {
-            assert.strict.deepEqual(isItemName(id, 'linux'), false)
-        }
-        assert.strict.deepEqual(isItemName('x:y'), process.platform !== 'win32')
+        assert.strict.deepEqual(isFileName('x:y'), process.platform !== 'win32')
+        assert.strict.deepEqual(isFileName('a?b'), process.platform !== 'win32')
     })
 
     it('test itemId: 符合限制之主鍵值(含以點起首者)照常新增、變更與刪除', async function() {

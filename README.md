@@ -131,7 +131,7 @@ Limitation: a file truncated exactly at a line break after at least one station 
 #### Result folders and item ids
 The default functions keep one folder `fdResult/<id>` per item. The default `funAdd` and `funModify` write the new result atomically (a temporary file renamed into place) and remove the other entries of that folder only after the write succeeds, so the existing result is kept when writing fails.
 
-The default `funAdd`, `funModify` and `funRemove` require the item id to be a single name: converted to a string it must not be empty, `'.'` or `'..'`, must not contain `/`, a backslash or a NUL character, on Windows it also must not contain a colon (`:`), and `fdResult/<id>` must lie inside `fdResult`. Otherwise the item is listed in `failed` and no file is touched. Data file names downloaded by the default `funDownload` satisfy this.
+The default `funAdd`, `funModify` and `funRemove` require the item id to be a single name: converted to a string it must not be empty, `'.'` or `'..'`, must not contain `/`, a backslash or a NUL character, on Windows it also must not contain a colon (`:`), any of `<` `>` `"` `|` `?` `*` or a control character (U+0001 to U+001F), and `fdResult/<id>` must lie inside `fdResult`. Otherwise the item is listed in `failed` and no file is touched; the other items of the round are processed as usual. Data file names downloaded by the default `funDownload` satisfy this.
 
 ## Breaking changes
 
@@ -176,3 +176,29 @@ Applies to the release after 1.1.49.
 
 - **After**: the default `funAdd`, `funModify` and `funRemove` list an item as failed, without touching any file, when its id is not a single name, or on Windows contains a colon (`:`) (`invalid id: must be a single file or folder name`), or when `fdResult/<id>` is not inside `fdResult` (`invalid id: result folder must be inside fdResult`, for example when `fdResult` is a drive-relative path such as `C:`).
 - **Migration**: a custom `funDownload` or `funGetCurrent` used with the default functions must give such ids.
+
+### Item ids with characters that Windows does not allow are rejected
+Applies to the release after 1.1.51.
+
+- **Before**: on Windows, an id containing `<` `>` `"` `|` `?` `*` or a control character (U+0001 to U+001F) passed the id check. The default `funAdd` and `funModify` then failed the item with the native error of Node.js, and the default `funRemove` reported the item as removed.
+- **After**: on Windows the default `funAdd`, `funModify` and `funRemove` list such an item as failed with `invalid id: must be a single file or folder name`, without touching any file; the other items of the round are processed as usual. Other platforms are unchanged. The checks use `isFileName` and `isPathInside` of `wsemi` (1.9.86 or later); `invalid id: result folder must be inside fdResult` is now also the message when `fdResult` contains a NUL character (before: `failed to create result folder` or `failed to delete result folder`).
+- **Migration**: a custom `funDownload` or `funGetCurrent` used with the default functions must give ids without these characters.
+
+### Windows junctions that point to a volume path are treated as links
+Applies to the release after 1.1.51 (`wsemi` 1.9.86 or later).
+
+- **Before**: a junction whose target is written as a volume GUID path (`\\?\Volume{...}`) was treated as a real folder. When `fdResult/<id>` was such a junction, the default `funAdd` and `funModify` worked inside the folder it points to, and the default `funRemove` removed the junction and reported success.
+- **After**: such a junction that points outside its parent folder is treated like any other link (one that points to another entry of the same parent folder is not detected by `wsemi` and is still treated as a folder).
+  - When `fdResult/<id>` is such a junction, the default `funAdd`, `funModify` and `funRemove` list the item as failed and leave both the junction and its target unchanged.
+  - When such a junction is an entry inside `fdResult/<id>`, the default `funAdd` and `funModify` remove only the junction itself, as before.
+  - When `fdDwStorageTemp`, `fdDwStorage` or `fdDwAttime` is such a junction, a round with the default `funDownload` is cancelled (`msgCancel` is `error at proc-callfun-download`).
+- **Migration**: replace such junctions with real folders.
+
+### Unusable task state folders or records are no longer ignored
+Applies to the release after 1.1.51 (`wsemi` 1.9.86 or later, `w-data-scheduler` 1.0.80 or later).
+
+- **Before**: when `fdTaskCpSrc` or `fdTaskCpActualSrc` could not be used (for example the path is a file), or a task record in them could not be read or written, the round continued and reported the items as successful although the task state was not saved.
+- **After**:
+  - When a task record folder cannot be used (it cannot be created or used as a folder, or a folder is at the path of its record file), building `WDwdataTweqmp` fails (since `w-data-scheduler` 1.0.80): the returned promise rejects with `invalid fdTaskCpActualSrc: can not be created or used as a folder` or `invalid fdTaskCpSrc: can not be created or used as a folder`, and nothing is downloaded or processed.
+  - When a task record cannot be read or written later, or does not hold a JSON object, the item is listed in `failed` (`failed to update task state`) and is processed again in the next round.
+- **Migration**: free the folder paths, handle the rejection of `WDwdataTweqmp`, and repair or remove a damaged record file (`fpHash.json`) in them.

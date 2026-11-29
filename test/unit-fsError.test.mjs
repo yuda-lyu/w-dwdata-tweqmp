@@ -10,13 +10,16 @@ import WDwdataTweqmp from '../src/WDwdataTweqmp.mjs'
 import parseData from '../src/parseData.mjs'
 import fakeFtpServer from './lib/fakeFtpServer.mjs'
 import genEqContent from './lib/genEqContent.mjs'
+import { mkMountLink, isMountLink } from './lib/mountLink.mjs'
 
 
 //規格(sgud/rule/rulebook.md之R-FSE): wsemi之檔案函數(fsCleanFolder、fsWriteTextAtomic等)失敗時回傳{ error }而不拋錯, 預設處理函數須檢查回傳, 有error即拋出固定訊息之錯誤(不帶路徑與原錯誤訊息, 原錯誤帶系統錯誤碼者帶出):
 //1. 逐項函數(預設funRemove、funAdd、funModify)拋錯: 該項列failed、不進fdDwCurrent、不搬入fdDwStorage, 下輪重試, 排除原因後成功, 同輪其餘項照常處理
 //2. 預設funAdd與funModify先原子寫入新結果, 成功後才移除結果資料夾內之其他項目; 寫入失敗(含寫到一半)時舊結果逐位元組不變; 寫成功後資料夾內只剩新結果
-//3. 預設funRemove: 目標不存在視為已刪除; 實體資料夾則刪除; 存在而非實體資料夾(檔、符號連結、目錄連結, 含目標不存在者)列failed且不跟隨連結刪除
+//3. 預設funRemove: 目標不存在視為已刪除; 實體資料夾則刪除; 存在而非實體資料夾(檔、符號連結、目錄連結含目標不存在者、掛載點型目錄連結)列failed且不跟隨連結刪除
 //4. 選項fdResultTemp已移除: 傳入時忽略, 不建立亦不清空其指向之資料夾
+//5. 掛載點型目錄連結(lstat為資料夾而實際位於他處, 僅Windows)依連結處理: 作為結果資料夾本身時列failed, 作為其內之項目時只移除連結本身
+//6. 任務紀錄資料夾(fdTaskCpSrc、fdTaskCpActualSrc)無法建立或使用時(位置為檔案、紀錄檔位置為資料夾), 本套件之建構以固定訊息reject, 不建立事件流程(w-data-scheduler 1.0.80起於建構期拋出)
 //各失敗原因以真實檔案系統狀況製造(目的位置被檔案或目錄連結占用); 難以決定性製造者(建立、刪除、寫入、改名被拒)以fs之替身對指定路徑拋出系統錯誤
 //經本機假FTP伺服器走預設funDownload, port給0由系統指派; 不連外部服務
 describe('fsError', function() {
@@ -57,13 +60,16 @@ describe('fsError', function() {
         return r
     }
 
-    //walk, 不跟隨連結地走訪資料夾, 回傳相對路徑對檔案文字, 連結以'<link>'表示
+    //walk, 不跟隨連結地走訪資料夾, 回傳相對路徑對檔案文字, 連結以'<link>'表示, 掛載點型目錄連結以'<mount>'表示
     let walk = (fd, rel = '', r = {}) => {
         for (let name of fs.readdirSync(`${fd}${rel}`).sort()) {
             let relSub = `${rel}/${name}`
             let st = fs.lstatSync(`${fd}${relSub}`)
             if (st.isSymbolicLink()) {
                 r[relSub.slice(1)] = '<link>'
+            }
+            else if (st.isDirectory() && isMountLink(`${fd}${relSub}`)) {
+                r[relSub.slice(1)] = '<mount>'
             }
             else if (st.isDirectory()) {
                 walk(fd, relSub, r)
@@ -93,6 +99,9 @@ describe('fsError', function() {
             if (st.isSymbolicLink()) {
                 fs.unlinkSync(fp)
             }
+            else if (st.isDirectory() && isMountLink(fp)) {
+                fs.rmdirSync(fp) //掛載點型目錄連結unlinkSync不能移除, 不遞迴之rmdirSync只移除連結本身
+            }
             else if (st.isDirectory()) {
                 unlinkLinks(fp)
             }
@@ -121,15 +130,20 @@ describe('fsError', function() {
     let mocks = []
     let servers = []
 
-    //mockFail, 令fs[name]於第iArg個引數為路徑fp(或fp為函數時回傳true者)時拋出代碼code之錯誤(訊息帶路徑, 同Node原生錯誤), 其餘委託原函數; times為拋錯次數上限, onHit(args, ori)於拋錯前呼叫
+    //mockFail, 令fs[name]於第iArg個引數為路徑fp(或fp為函數時回傳true者)時拋出代碼code之錯誤(訊息帶路徑, 同Node原生錯誤), 其餘委託原函數; times為拋錯次數上限, skip為拋錯前先放行之符合次數, onHit(args, ori)於拋錯前呼叫
     let mockFail = (name, iArg, fp, code, opt = {}) => {
         let times = _.get(opt, 'times', Infinity)
+        let skip = _.get(opt, 'skip', 0)
         let onHit = _.get(opt, 'onHit', () => {})
         let isTarget = _.isFunction(fp) ? fp : (a) => path.resolve(a) === path.resolve(fp)
         let ori = fs[name]
         let hit = 0
         let m = mock.method(fs, name, function(...args) {
             if (hit < times && typeof args[iArg] === 'string' && isTarget(args[iArg])) {
+                if (skip > 0) {
+                    skip--
+                    return ori.apply(this, args)
+                }
                 hit++
                 onHit(args, ori)
                 let err = new Error(`${code}: mock failure, ${name} '${args[iArg]}'`)
@@ -752,6 +766,264 @@ describe('fsError', function() {
         chkRemoveFail(r1)
         assert.strict.deepEqual(r1.errs.map(pickErr), [{ msg: 'failed to delete result folder', code: 'EPERM', cause: undefined, keys: ['code'] }])
         assert.strict.deepEqual(walk(fp), { 'keep.txt': 'keep' })
+    })
+
+    //資料夾判定(取目標型別時之錯誤)
+
+    it('test fsError: 預設funAdd移除舊項目時判定是否為資料夾失敗(取狀態被拒)時, 該項列failed, 錯誤為固定訊息而不帶路徑', async function() {
+        let env = await initEnv('removeKind')
+        setSrv(env, { [fnA]: cA1 })
+        let fd = `${env.fds.fdResult}/${fnA}`
+        fs.mkdirSync(`${fd}/sub`, { recursive: true })
+        fs.writeFileSync(`${fd}/sub/x.txt`, 'x', 'utf8')
+        //第1次(取項目本身狀態)放行, 第2次(資料夾判定)拋錯
+        let m = mockFail('lstatSync', 0, `${fd}/sub`, 'EPERM', { skip: 1, times: 1 })
+
+        let r1 = await runCapture(env)
+        assert.strict.deepEqual(m.hit(), 1)
+        assert.strict.deepEqual(r1.res, resOf({ failed: failedOf('add', fnA) }))
+        assert.strict.deepEqual(r1.evs, evsItemFail('add', fnA, 'failed to remove old result files'))
+        assert.strict.deepEqual(r1.errs.map(pickErr), [{ msg: 'failed to remove old result files', code: 'EPERM', cause: undefined, keys: ['code'] }])
+        assert.strict.deepEqual(fs.readFileSync(`${fd}/sub/x.txt`, 'utf8'), 'x')
+        m.restore()
+
+        let r2 = await run(env)
+        assert.strict.deepEqual(r2.res, resOf({ add: [fnA] }))
+        assert.strict.deepEqual(r2.result, getRes({ [fnA]: cA1 }))
+    })
+
+    it('test fsError: 預設funRemove判定目標是否為資料夾失敗(取狀態被拒)時, 該項列failed且不刪除, 錯誤為固定訊息而不帶路徑', async function() {
+        let { env, opt, fp } = await initRemove('removeKindSelf')
+        mkTarget(fp)
+        //第1次(判定是否存在)放行, 第2次(資料夾判定)拋錯
+        let m = mockFail('lstatSync', 0, fp, 'EPERM', { skip: 1, times: 1 })
+
+        let r1 = await runCapture(env, opt)
+        assert.strict.deepEqual(m.hit(), 1)
+        chkRemoveFail(r1)
+        assert.strict.deepEqual(r1.errs.map(pickErr), [{ msg: 'failed to delete result folder', code: 'EPERM', cause: undefined, keys: ['code'] }])
+        assert.strict.deepEqual(walk(fp), { 'keep.txt': 'keep' })
+        m.restore()
+
+        chkRemoveOk(await run(env, opt))
+    })
+
+    //掛載點型目錄連結(lstat回報為資料夾而實際位於他處, 僅Windows)
+
+    it('test fsError: 預設funAdd之結果資料夾位置為掛載點型目錄連結時, 該項列failed且不經連結改動目標(僅Windows)', async function() {
+        if (process.platform !== 'win32') {
+            this.skip() //掛載點型目錄連結僅Windows有
+        }
+        let env = await initEnv('addMount')
+        setSrv(env, { [fnA]: cA1, [fnB]: cB1 })
+        let fdTgt = `${env.base}/linkTarget`
+        mkTarget(fdTgt)
+        mkMountLink(fdTgt, `${env.fds.fdResult}/${fnA}`)
+
+        let r1 = await run(env)
+        assert.strict.deepEqual(r1.res, resOf({ add: [fnB], failed: failedOf('add', fnA) }))
+        assert.strict.deepEqual(r1.evs, evsItemFail('add', fnA, 'failed to create result folder'))
+        assert.strict.deepEqual(r1.result, { [fnA]: '<mount>', ...getRes({ [fnB]: cB1 }) })
+        assert.strict.deepEqual(walk(fdTgt), { 'keep.txt': 'keep' })
+
+        fs.rmdirSync(`${env.fds.fdResult}/${fnA}`)
+        let r2 = await run(env)
+        assert.strict.deepEqual(r2.res, resOf({ add: [fnA] }))
+        assert.strict.deepEqual(r2.result, getRes({ [fnA]: cA1, [fnB]: cB1 }))
+        assert.strict.deepEqual(walk(fdTgt), { 'keep.txt': 'keep' })
+    })
+
+    it('test fsError: 預設funRemove之目標為掛載點型目錄連結時, 該項列failed, 連結與連結目標內容皆保留(僅Windows)', async function() {
+        if (process.platform !== 'win32') {
+            this.skip() //掛載點型目錄連結僅Windows有
+        }
+        let { env, opt, fp } = await initRemove('removeMount')
+        let fdTgt = `${env.base}/linkTarget`
+        mkTarget(fdTgt)
+        mkMountLink(fdTgt, fp)
+
+        chkRemoveFail(await run(env, opt))
+        assert.ok(isMountLink(fp), '連結須保留')
+        assert.strict.deepEqual(walk(fdTgt), { 'keep.txt': 'keep' })
+
+        fs.rmdirSync(fp)
+        chkRemoveOk(await run(env, opt))
+        assert.strict.deepEqual(walk(fdTgt), { 'keep.txt': 'keep' })
+    })
+
+    it('test fsError: 預設funAdd與funModify寫成功後, 結果資料夾內之掛載點型目錄連結只移除連結本身, 連結目標不變(僅Windows)', async function() {
+        if (process.platform !== 'win32') {
+            this.skip() //掛載點型目錄連結僅Windows有
+        }
+        let env = await initEnv('residueMount')
+        setSrv(env, { [fnA]: cA1 })
+        let fd = `${env.fds.fdResult}/${fnA}`
+        fs.mkdirSync(`${fd}/sub`, { recursive: true })
+        fs.writeFileSync(`${fd}/sub/x.txt`, 'x', 'utf8')
+        fs.writeFileSync(`${fd}/19990101000000.json`, 'old', 'utf8')
+        let fdTgt = `${env.base}/linkTarget`
+        mkTarget(fdTgt)
+        let fdTgtSub = `${env.base}/linkTargetSub`
+        mkTarget(fdTgtSub)
+        mkMountLink(fdTgt, `${fd}/mnt`)
+        mkMountLink(fdTgtSub, `${fd}/sub/mnt`) //實體子資料夾內者隨子資料夾移除
+
+        let chk = (r) => {
+            assert.strict.deepEqual(r.evs, [])
+            assert.strict.deepEqual(walk(fdTgt), { 'keep.txt': 'keep' })
+            assert.strict.deepEqual(walk(fdTgtSub), { 'keep.txt': 'keep' })
+        }
+
+        //funAdd
+        let r1 = await run(env)
+        assert.strict.deepEqual(r1.res, resOf({ add: [fnA] }))
+        assert.strict.deepEqual(r1.result, getRes({ [fnA]: cA1 }))
+        chk(r1)
+
+        //funModify
+        mkMountLink(fdTgt, `${fd}/mnt`)
+        setSrv(env, { [fnA]: cA2 })
+        let r2 = await run(env)
+        assert.strict.deepEqual(r2.res, resOf({ modify: [fnA] }))
+        assert.strict.deepEqual(r2.result, getRes({ [fnA]: cA2 }))
+        chk(r2)
+    })
+
+    it('test fsError: 預設funAdd移除結果資料夾內之掛載點型目錄連結失敗時, 該項列failed, 排除後下輪成功(僅Windows)', async function() {
+        if (process.platform !== 'win32') {
+            this.skip() //掛載點型目錄連結僅Windows有
+        }
+        let env = await initEnv('residueMountFail')
+        setSrv(env, { [fnA]: cA1 })
+        let fd = `${env.fds.fdResult}/${fnA}`
+        fs.mkdirSync(fd, { recursive: true })
+        let fdTgt = `${env.base}/linkTarget`
+        mkTarget(fdTgt)
+        mkMountLink(fdTgt, `${fd}/mnt`)
+        let m = mockFail('rmdirSync', 0, `${fd}/mnt`, 'EPERM', { times: 1 })
+
+        let r1 = await runCapture(env)
+        assert.strict.deepEqual(m.hit(), 1)
+        assert.strict.deepEqual(r1.res, resOf({ failed: failedOf('add', fnA) }))
+        assert.strict.deepEqual(r1.evs, evsItemFail('add', fnA, 'failed to remove old result files'))
+        assert.strict.deepEqual(r1.errs.map(pickErr), [{ msg: 'failed to remove old result files', code: 'EPERM', cause: undefined, keys: ['code'] }])
+        assert.ok(isMountLink(`${fd}/mnt`), '連結須保留')
+        assert.strict.deepEqual(walk(fdTgt), { 'keep.txt': 'keep' })
+        m.restore()
+
+        let r2 = await run(env)
+        assert.strict.deepEqual(r2.res, resOf({ add: [fnA] }))
+        assert.strict.deepEqual(r2.result, getRes({ [fnA]: cA1 }))
+        assert.strict.deepEqual(walk(fdTgt), { 'keep.txt': 'keep' })
+    })
+
+    it('test fsError: 下載階段之工作資料夾(fdDwStorageTemp、fdDwStorage、fdDwAttime)為掛載點型目錄連結時, 本輪取消且不改動連結目標, 換回實體資料夾後下輪成功(僅Windows)', async function() {
+        if (process.platform !== 'win32') {
+            this.skip() //掛載點型目錄連結僅Windows有
+        }
+        for (let k of ['fdDwStorageTemp', 'fdDwStorage', 'fdDwAttime']) {
+            let env = await initEnv(`base-${k}`)
+            setSrv(env, { [fnA]: cA1 })
+            fs.rmSync(env.fds[k], { recursive: true })
+            let fdTgt = `${env.base}/other/linkTarget` //須不在工作資料夾之同一上層內
+            mkTarget(fdTgt)
+            mkMountLink(fdTgt, env.fds[k])
+
+            let r1 = await run(env)
+            assert.strict.deepEqual([k, r1.res], [k, resOf({ msgCancel: 'error at proc-callfun-download' })])
+            assert.strict.deepEqual([k, r1.result], [k, {}])
+            assert.ok(isMountLink(env.fds[k]), '連結須保留')
+            assert.strict.deepEqual([k, walk(fdTgt)], [k, { 'keep.txt': 'keep' }])
+
+            fs.rmdirSync(env.fds[k])
+            fs.mkdirSync(env.fds[k])
+            let r2 = await run(env)
+            assert.strict.deepEqual([k, r2.res], [k, resOf({ add: [fnA] })])
+            assert.strict.deepEqual([k, r2.result], [k, getRes({ [fnA]: cA1 })])
+        }
+    })
+
+    //任務狀態資料夾
+
+    //占用任務紀錄資料夾之兩種樣式: 資料夾位置為檔案, 或其紀錄檔fpHash.json位置為資料夾
+    let byFile = {
+        desc: '位置被檔案占用',
+        occupy: (fd) => {
+            fs.rmSync(fd, { recursive: true })
+            fs.writeFileSync(fd, 'occupied', 'utf8')
+        },
+        chkOccupant: (fd) => {
+            assert.strict.deepEqual(fs.readFileSync(fd, 'utf8'), 'occupied')
+        },
+        release: (fd) => {
+            fs.rmSync(fd)
+        },
+    }
+    let byRecord = {
+        desc: '紀錄檔位置為資料夾',
+        occupy: (fd) => {
+            fs.rmSync(`${fd}/fpHash.json`)
+            fs.mkdirSync(`${fd}/fpHash.json`)
+        },
+        chkOccupant: (fd) => {
+            assert.ok(fs.lstatSync(`${fd}/fpHash.json`).isDirectory(), '占用之資料夾須保留')
+        },
+        release: (fd) => {
+            fs.rmdirSync(`${fd}/fpHash.json`)
+        },
+    }
+    let casesTask = [
+        { tag: 'taskSrcFile', k: 'fdTaskCpSrc', ...byFile },
+        { tag: 'taskActualFile', k: 'fdTaskCpActualSrc', ...byFile },
+        { tag: 'taskSrcRecord', k: 'fdTaskCpSrc', ...byRecord },
+        { tag: 'taskActualRecord', k: 'fdTaskCpActualSrc', ...byRecord },
+    ]
+    _.each(casesTask, (c) => {
+        it(`test fsError: 任務紀錄資料夾${c.k}之${c.desc}時, 本套件之建構以固定訊息reject, 不建立事件流程、不呼叫funDownload亦不改動fdDwCurrent, 排除後下輪成功`, async function() {
+            let env = await initEnv(c.tag)
+            //第1輪成功, 建立fdDwCurrent等之既有內容
+            setSrv(env, { [fnA]: cA1 })
+            let r0 = await run(env)
+            assert.strict.deepEqual([r0.res, r0.current], [resOf({ add: [fnA] }), getCur({ [fnA]: cA1 })])
+            c.occupy(env.fds[c.k])
+            setSrv(env, { [fnA]: cA2, [fnB]: cB1 }) //有待處理之變更與新增
+
+            let numDownload = 0
+            let funDownload = async() => {
+                numDownload++
+                return []
+            }
+            let logs = []
+            let push = (o) => logs.push([o.event, o.msg])
+            let srLog = { info: push, warn: push, error: push }
+
+            //建構, 須回傳Promise(非同步拋錯)且reject; 若未reject則等該輪結束後判失敗
+            let p = null
+            assert.doesNotThrow(() => {
+                p = WDwdataTweqmp(env.st, { ...env.fds, useShowLog: false, srLog, funDownload })
+            })
+            assert.ok(p instanceof Promise, '建構須回傳Promise')
+            let r1 = await p.then(async(ev) => {
+                await new Promise((resolve) => ev.on('end', resolve))
+                return 'resolved'
+            }, pickErr)
+            //訊息為固定字樣(不含路徑), 錯誤物件無代碼、cause與其他自有屬性
+            assert.strict.deepEqual(r1, { msg: `invalid ${c.k}: can not be created or used as a folder`, code: undefined, cause: undefined, keys: [] })
+
+            //未建立事件流程: 偵測流程若已建立, 會於回傳後約1ms起紀錄與下載, 此處以短觀察窗確認皆未發生
+            await w.delay(200)
+            assert.strict.deepEqual([numDownload, logs], [0, []])
+            assert.strict.deepEqual(readCurrent(env.fds.fdDwCurrent), getCur({ [fnA]: cA1 }))
+            assert.strict.deepEqual(walk(env.fds.fdResult), getRes({ [fnA]: cA1 }))
+            assert.strict.deepEqual(walk(env.fds.fdDwStorage), { [fnA]: cA1 })
+            c.chkOccupant(env.fds[c.k])
+
+            //排除後下輪成功
+            c.release(env.fds[c.k])
+            let r2 = await run(env)
+            assert.strict.deepEqual(r2.res, resOf({ add: [fnB], modify: [fnA] }))
+            assert.strict.deepEqual(r2.result, getRes({ [fnA]: cA2, [fnB]: cB1 }))
+        })
     })
 
     //已移除之選項
