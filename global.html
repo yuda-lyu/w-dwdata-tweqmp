@@ -141,19 +141,22 @@
     
     <dt class="tag-description">Description:</dt>
     <dd class="tag-description"><ul class="dummy"><li><p>基於檔案之下載台灣氣象署FTP地震數據與任務建構器</p>
-<p>執行階段最新hash數據放置於fdDwAttime，前次hash數據會於結束前自動備份至fdDwCurrent</p>
-<p>執行階段最新數據放置於fdDwStorageTemp，前次數據放置於fdDwStorage，於結束前會將fdDwStorage清空，將fdDwStorageTemp複製至fdDwStorage</p>
-<p>預設之funAdd與funModify於解析數據檔前會先以checkData檢測內容，內容殘缺(傳輸中斷之殘檔等)時不寫出任何結果、不動既有結果，
-改以事件紀錄(type為error，event為proc-add-check-data或proc-diff-check-data，msg為checkData之固定詞彙訊息，不含內容)通知後略過該檔，
-不中止本輪其餘檔案之處理；該檔已隨本輪下載進入fdDwStorage，待下輪遠端檔案重新下載後hash不同時，會再以modify處理。
-自訂funAdd與funModify若呼叫parseData，遇殘缺內容時parseData會拋錯，w-dwdata-ftp所用之排程器(w-data-scheduler)將取消本輪其餘檔案之處理，須自行try-catch或先以checkData檢測</p>
-<p>預設流程略過之新增檔案，排程器仍視為已處理並記入任務清單(fdTaskCpSrc)，故下游依任務清單取用者，須另依type為error之事件判斷該檔是否已有結果</p></li></ul></dd>
+<p>下載之新檔案暫放於fdDwStorageTemp，最新hash數據放置於fdDwAttime；結束前只把本輪處理成功之下載檔累積儲存至fdDwStorage(增量模式，不刪除既有檔案)，
+並只把處理成功之項更新至fdDwCurrent(全部成功時為完全同步；處理失敗或未處理之項維持前次內容、下輪重試；本輪取消時兩者皆不更新)，見w-dwdata-ftp與w-dwdata-builder</p>
+<p>連動生成數據放置於fdResult，每一項一個資料夾<code>fdResult/&lt;id&gt;</code>。預設funAdd與funModify先以原子方式(先寫暫存檔再改名)寫出新結果，成功後才移除該資料夾內之其他項目，
+寫入失敗時既有結果完整保留</p>
+<p>預設之funRemove、funAdd、funModify要求主鍵值id為單一名稱(字串化後非空、非'.'與'..'、不含'/'、反斜線與NUL；Windows上亦不可含冒號)，且<code>fdResult/&lt;id&gt;</code>須嚴格位於fdResult內，不符者該項列為失敗且不碰任何檔案</p>
+<p>預設之funRemove、funAdd、funModify，其檔案操作失敗時拋出固定訊息之錯誤(不帶路徑、主鍵值與原錯誤訊息，原錯誤帶系統錯誤碼者另設於code)，該項列為失敗、下輪重試；
+讀取下載檔失敗時該項同樣列為失敗(錯誤為Node原生錯誤)</p>
+<p>預設之funAdd與funModify以parseData解析下載檔，內容殘缺(傳輸中斷之殘檔等)時parseData拋出checkData之固定詞彙訊息(不含內容)，該項列為失敗(其餘項照常處理)：
+不寫出任何結果、不動既有結果、不進fdDwCurrent、不搬入fdDwStorage，下輪重試；遠端檔案長期殘缺者每輪回報失敗。
+自訂funAdd與funModify若呼叫parseData，遇殘缺內容時亦同；要略過殘缺檔案而不列為失敗者，須自行try-catch或先以checkData檢測</p></li></ul></dd>
     
 
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="WDwdataTweqmp.mjs.html">WDwdataTweqmp.mjs</a>, <a href="WDwdataTweqmp.mjs.html#line149">line 149</a>
+        <a href="WDwdataTweqmp.mjs.html">WDwdataTweqmp.mjs</a>, <a href="WDwdataTweqmp.mjs.html#line180">line 180</a>
     </li></ul></dd>
     
 
@@ -200,7 +203,7 @@
 
     <h5 class="h5-examples">Example</h5>
     
-    <pre class="prettyprint"><code>import w from 'wsemi'import WDwdataTweqmp from './src/WDwdataTweqmp.mjs'let st = {    'transportation': 'FTP',    'hostname': '{hostname}',    'port': 21,    'username': '{username}',    'password': '{password}',    'fdIni': './'}//fdTagRemovelet fdTagRemove = `./_tagRemove`w.fsCleanFolder(fdTagRemove)//fdDwStorageTemplet fdDwStorageTemp = `./_dwStorageTemp`w.fsCleanFolder(fdDwStorageTemp)//fdDwStoragelet fdDwStorage = `./_dwStorage`w.fsCleanFolder(fdDwStorage)//fdDwAttimelet fdDwAttime = `./_dwAttime`w.fsCleanFolder(fdDwAttime)//fdDwCurrentlet fdDwCurrent = `./_dwCurrent`w.fsCleanFolder(fdDwCurrent)//fdResultTemplet fdResultTemp = './_resultTemp'w.fsCleanFolder(fdResultTemp)//fdResultlet fdResult = './_result'w.fsCleanFolder(fdResult)//fdTaskCpActualSrclet fdTaskCpActualSrc = `./_taskCpActualSrc`w.fsCleanFolder(fdTaskCpActualSrc)//fdTaskCpSrclet fdTaskCpSrc = `./_taskCpSrc`w.fsCleanFolder(fdTaskCpSrc)let opt = {    fdTagRemove,    fdDwStorageTemp,    fdDwStorage,    fdDwAttime,    fdDwCurrent,    fdResultTemp,    fdResult,    fdTaskCpActualSrc,    fdTaskCpSrc,    // srLog,    // useShowLog,    // funDownload,    // funGetCurrent,    // funRemove,    // funAdd,    // funModify,}let ev = await WDwdataTweqmp(st, opt)    .catch((err) => {        console.log(err)    })ev.on('change', (msg) => {    delete msg.type    console.log('change', msg)})// change { event: 'start', msg: 'running...' }// change { event: 'proc-callfun-download', msg: 'start...' }// change { event: 'proc-callfun-download', num: 2, msg: 'done' }// change { event: 'proc-callfun-getCurrent', msg: 'start...' }// change { event: 'proc-callfun-getCurrent', num: 0, msg: 'done' }// change { event: 'proc-compare', msg: 'start...' }// change { event: 'proc-compare', numRemove: 0, numAdd: 2, numModify: 0, numSame: 0, msg: 'done' }// change { event: 'proc-add-callfun-add', id: '100000-townshipInt-All.txt', msg: 'start...' }// change { event: 'proc-add-callfun-add', id: '100000-townshipInt-All.txt', msg: 'done' }// change { event: 'proc-add-callfun-add', id: '100001-townshipInt-All.txt', msg: 'start...' }// change { event: 'proc-add-callfun-add', id: '100001-townshipInt-All.txt', msg: 'done' }// ...</code></pre>
+    <pre class="prettyprint"><code>import w from 'wsemi'import WDwdataTweqmp from './src/WDwdataTweqmp.mjs'let st = {    'transportation': 'FTP',    'hostname': '{hostname}',    'port': 21,    'username': '{username}',    'password': '{password}',    'fdIni': './'}//fdTagRemovelet fdTagRemove = `./_tagRemove`w.fsCleanFolder(fdTagRemove)//fdDwStorageTemplet fdDwStorageTemp = `./_dwStorageTemp`w.fsCleanFolder(fdDwStorageTemp)//fdDwStoragelet fdDwStorage = `./_dwStorage`w.fsCleanFolder(fdDwStorage)//fdDwAttimelet fdDwAttime = `./_dwAttime`w.fsCleanFolder(fdDwAttime)//fdDwCurrentlet fdDwCurrent = `./_dwCurrent`w.fsCleanFolder(fdDwCurrent)//fdResultlet fdResult = './_result'w.fsCleanFolder(fdResult)//fdTaskCpActualSrclet fdTaskCpActualSrc = `./_taskCpActualSrc`w.fsCleanFolder(fdTaskCpActualSrc)//fdTaskCpSrclet fdTaskCpSrc = `./_taskCpSrc`w.fsCleanFolder(fdTaskCpSrc)let opt = {    fdTagRemove,    fdDwStorageTemp,    fdDwStorage,    fdDwAttime,    fdDwCurrent,    fdResult,    fdTaskCpActualSrc,    fdTaskCpSrc,    // srLog,    // useShowLog,    // funDownload,    // funGetCurrent,    // funRemove,    // funAdd,    // funModify,}let ev = await WDwdataTweqmp(st, opt)    .catch((err) => {        console.log(err)    })ev.on('change', (msg) => {    delete msg.type    console.log('change', msg)})// change { event: 'start', msg: 'running...' }// change { event: 'proc-callfun-afterStart', msg: 'start...' }// change { event: 'proc-callfun-afterStart', msg: 'done' }// change { event: 'proc-callfun-download', msg: 'start...' }// change { event: 'proc-callfun-download', num: 2, msg: 'done' }// change { event: 'proc-callfun-getCurrent', msg: 'start...' }// change { event: 'proc-callfun-getCurrent', num: 0, msg: 'done' }// change { event: 'proc-compare', msg: 'start...' }// change { event: 'proc-compare', numRemove: 0, numAdd: 2, numModify: 0, numSame: 0, msg: 'done' }// change { event: 'proc-add-callfun-add', id: '100000-townshipInt-All.txt', msg: 'start...' }// change { event: 'proc-add-callfun-add', id: '100000-townshipInt-All.txt', msg: 'done' }// change { event: 'proc-add-callfun-add', id: '100001-townshipInt-All.txt', msg: 'start...' }// change { event: 'proc-add-callfun-add', id: '100001-townshipInt-All.txt', msg: 'done' }// ...</code></pre>
 
 
 
@@ -573,7 +576,7 @@
                 </td>
             
 
-            <td class="description last"><p>輸入設定物件，預設{}</p>
+            <td class="description last"><p>輸入設定物件，預設{}；未列於下方之鍵(含已移除之fdResultTemp)忽略，不建立亦不清空其指向之資料夾</p>
                 <h6>Properties</h6>
                 
 
@@ -803,46 +806,6 @@
 
         <tr>
             
-                <td class="name"><code>fdResultTemp</code></td>
-            
-
-            <td class="type">
-            
-                
-<span class="param-type">String</span>
-
-
-
-            
-            </td>
-
-            
-                <td class="attributes">
-                
-                    &lt;optional><br>
-                
-
-                
-
-                
-                </td>
-            
-
-            
-                <td class="default">
-                
-                    <code>`./_resultTemp`</code>
-                
-                </td>
-            
-
-            <td class="description last"><p>輸入若有變更數據時，儲存前次已下載數據所連動生成數據資料夾字串，預設<code>./_resultTemp</code></p></td>
-        </tr>
-
-    
-
-        <tr>
-            
                 <td class="name"><code>fdResult</code></td>
             
 
@@ -996,7 +959,7 @@
                 </td>
             
 
-            <td class="description last"><p>輸入當前下載數據hash之函數，回傳資料陣列，預設null</p></td>
+            <td class="description last"><p>輸入當前下載數據hash之函數，回傳資料陣列，未給予時使用w-dwdata-ftp之預設下載函數，預設null</p></td>
         </tr>
 
     
@@ -1036,7 +999,7 @@
                 </td>
             
 
-            <td class="description last"><p>輸入已下載數據hash之函數，回傳資料陣列，預設null</p></td>
+            <td class="description last"><p>輸入已下載數據hash之函數，回傳資料陣列，未給予時使用w-dwdata-ftp之預設函數，預設null</p></td>
         </tr>
 
     
@@ -1076,7 +1039,7 @@
                 </td>
             
 
-            <td class="description last"><p>輸入當有新資料時，需要連動處理之函數，預設null</p></td>
+            <td class="description last"><p>輸入當有新資料時，需要連動處理之函數，須可重複執行，未給予時解析fdDwStorageTemp內之下載檔，以原子方式寫出<code>&lt;解析後id&gt;.json</code>至<code>fdResult/&lt;id&gt;</code>後移除該資料夾內之其他項目，預設null</p></td>
         </tr>
 
     
@@ -1116,7 +1079,7 @@
                 </td>
             
 
-            <td class="description last"><p>輸入當有資料需更新時，需要連動處理之函數，預設null</p></td>
+            <td class="description last"><p>輸入當有資料需更新時，需要連動處理之函數，須可重複執行，未給予時同funAdd之預設處理(寫入失敗時既有結果保留)，預設null</p></td>
         </tr>
 
     
@@ -1156,7 +1119,7 @@
                 </td>
             
 
-            <td class="description last"><p>輸入當有資料需刪除時，需要連動處理之函數，預設null</p></td>
+            <td class="description last"><p>輸入當有資料需刪除時，需要連動處理之函數，須可重複執行，未給予時刪除<code>fdResult/&lt;id&gt;</code>資料夾(不存在視為已刪除，存在而非實體資料夾者列為失敗)，預設null</p></td>
         </tr>
 
     
@@ -1236,7 +1199,7 @@
                 </td>
             
 
-            <td class="description last"><p>輸入事件紀錄物件，需提供函數info、warn與error，各接收一紀錄物件，供下載FTP檔案與偵測數據變更時紀錄各階段事件，未提供時不進行紀錄，其中warn目前保留未使用，預設之funAdd與funModify略過殘缺檔案時亦經error紀錄，預設null</p></td>
+            <td class="description last"><p>輸入事件紀錄物件，需提供函數info、warn與error，各接收一紀錄物件，供下載FTP檔案與偵測數據變更時紀錄各階段事件，未提供時不進行紀錄，warn用於逐項處理有失敗之彙總(fail-items-stage-main)與更新fdDwCurrent時未套用之項(move-data-to-current)，預設null</p></td>
         </tr>
 
     
@@ -1276,7 +1239,7 @@
                 </td>
             
 
-            <td class="description last"><p>輸入是否於偵測數據變更過程將錯誤與取消訊息輸出至console布林值，下載FTP檔案階段本身不輸出至console，惟其錯誤往上拋出後仍受此設定影響，預設之funAdd與funModify略過殘缺檔案時亦依此設定輸出一行至console，預設true</p></td>
+            <td class="description last"><p>輸入是否於偵測數據變更過程將錯誤與取消訊息輸出至console布林值，下載FTP檔案階段本身不輸出至console，惟其錯誤往上拋出後仍受此設定影響，預設true</p></td>
         </tr>
 
     
@@ -1309,7 +1272,7 @@
 
         
 <div class="param-desc">
-    <p>回傳事件物件，可呼叫函數on監聽change事件</p>
+    <p>回傳事件物件，可呼叫函數on監聽change事件與end事件，end事件之監聽函數接收本輪結果物件{ success, failed, msgCancel }(格式見w-dwdata-builder)</p>
 </div>
 
 
@@ -1684,7 +1647,7 @@
 <br class="clear">
 
 <footer>
-    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Sun Nov 29 2026 04:46:12 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Sun Nov 29 2026 11:50:50 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
 </footer>
 
 <script>prettyPrint();</script>
