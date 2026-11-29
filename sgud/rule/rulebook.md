@@ -27,15 +27,44 @@
 
 | 規則 | 內容 | 狀態 | 測試 |
 |---|---|---|---|
-| R-DEF-01 | 預設 funAdd／funModify 先讀檔、先 `checkData`,通過才動結果資料夾(檢測先於副作用,dspec〈輸入參數之檢測機制〉V17):不通過時不建立、不清空、不備份任何資料夾,不寫出任何檔 | 已做 | `test/unit-badFile.test.mjs` |
-| R-DEF-02 | 不通過時**略過、不拋錯、不中止本輪**:拋錯會使 w-data-scheduler 設 `msgExit` 而取消其後項目,且 w-dwdata-ftp 於結束前仍把本輪全部新下載檔移入儲存區,其後之完整檔永久遺失 | 已做 | 同上 |
-| R-DEF-03 | 略過以三個通道通知,內容同一物件 `{ event, id, msg }`:`change` 事件(`type: 'error'`)、`srLog.error`、`useShowLog` 為 true 時 console 一行;`event` 於新增路徑為 `proc-add-check-data`、變更路徑為 `proc-diff-check-data`;`msg` 為 `checkData` 之固定詞彙;三通道互相隔離,任一通道失效(同步拋錯、回傳被 reject 之 Promise、未提供)不得影響略過與其餘通道 | 已做 | 同上 |
-| R-DEF-04 | 自訂 funAdd／funModify 呼叫 `parseData` 遇殘缺內容會拋錯並中止本輪其餘檔案(w-dwdata-ftp 之流程),須使用者自行 try-catch 或先 `checkData`;README 與 JSDoc 明載;不提供保留舊行為之 opt(自有套件不做向後相容) | 已做(文件) | — |
+| R-DEF-01 | 預設 funAdd／funModify 先檢查主鍵值(R-ID-01)、讀下載檔、`parseData`(內含 `checkData`)通過才動結果資料夾(檢測先於副作用,dspec〈輸入參數之檢測機制〉V17):不通過時不建立、不清空任何資料夾,不寫出任何檔 | 已做 | `test/unit-badFile.test.mjs` |
+| R-DEF-02 | 內容殘缺時 `parseData` 拋出 `checkData` 之固定詞彙訊息(不含內容),**該項列 `failed`**:不寫出結果、不動既有結果、不進 `fdDwCurrent`、不搬入 `fdDwStorage`,同輪其餘項照常,下輪重試;遠端檔長期殘缺者每輪回報失敗.理由:現行依賴之單項失敗只使該項失敗(R-FSE-02),略過列成功會把殘缺檔記為已處理(主控 2026-11-29 裁定,取代 Gitea #213 當時之「略過」) | 已做 | 同上 |
+| R-DEF-03 | (2026-11-29 廢止)原「略過之三通道通知」隨 R-DEF-02 改為列失敗而取消:失敗由排程器之逐項失敗通道通知(`proc-add-callfun-add`／`proc-diff-callfun-modify` 之 error 事件、`srLog.error`、console),本套件不另發 `proc-add-check-data`、`proc-diff-check-data` | 廢止 | 同上 |
+| R-DEF-04 | 自訂 funAdd／funModify 呼叫 `parseData` 遇殘缺內容同預設:該項列 `failed`、下輪重試;要略過而不列失敗者須自行 try-catch 或先 `checkData`;README 與 JSDoc 明載;不提供保留舊行為之 opt(自有套件不做向後相容) | 已做(文件) | — |
 
-盤點:`git grep -n "readAndParse\|logSkip" -- src`;各自訂路徑之預設值見 `WDwdataTweqmp` 之 `funAddDef`、`funModifyDef`.
+盤點:`git grep -n "saveResult\|parseData" -- src`;預設值見 `WDwdataTweqmp` 之 `funAddDef`、`funModifyDef`(共用 `saveResult`).
+
+## R-ID 主鍵值(`src/WDwdataTweqmp.mjs`)
+
+| 規則 | 內容 | 狀態 | 測試 |
+|---|---|---|---|
+| R-ID-01 | 預設 `funRemove`、`funAdd`、`funModify` 以主鍵值組本機路徑一律經 `getFdItem`,且先於任何檔案操作:主鍵值字串化後須通過 `isItemName`(`src/isItemName.mjs`:單一名稱——非空、非 `.`、非 `..`、不含 `/`、反斜線與 NUL;Windows 另不含冒號;口徑同 w-dwdata-ftp `chkServerName.isItemName`;主控 2026-11-29 裁定不另拒尾端之點或空白與保留裝置名),另組出之路徑須嚴格位於 `fdResult` 內(`path.relative` 非空、非 `..` 路徑段起首、非絕對路徑;以段判定,點起首之一般名稱照常);不符者拋固定訊息(`invalid id: …`,不回顯主鍵值),該項列 `failed`,不碰任何檔案.平台以參數注入(預設 `process.platform`) | 已做 | `test/unit-itemId.test.mjs`(含冒號之案僅 Windows 執行;非 Windows 之行為以參數注入驗證) |
+
+盤點:`git grep -nE "getFdItem|isItemName" -- src`(判定只此一份;三個預設函數皆經 `getFdItem`,`saveResult` 涵蓋 `funAdd`、`funModify`,其讀下載檔之路徑於 `getFdItem` 通過後才組;結果檔名取自 `parseData` 之 id,由 R-CHECK-02 保證為 14 位數字).
+
+## R-FSE 預設處理函數之檔案操作錯誤(`src/WDwdataTweqmp.mjs`)
+
+| 規則 | 內容 | 狀態 | 測試 |
+|---|---|---|---|
+| R-FSE-01 | 預設處理函數呼叫 wsemi 之檔案函數(`fsCreateFolder`、`fsDeleteFolder`、`fsWriteTextAtomic`,失敗時回 `{ error }` 而不拋錯)一律經 `chkFsResult` 檢查;移除舊項目所用之 Node `fs` 呼叫經 `callFs` 轉為同形後檢查.有 error 即拋固定詞彙(`failed to create result folder`、`failed to write result file`、`failed to remove old result files`、`failed to delete result folder`),不帶路徑、id 與原錯誤訊息、不附 `cause`;原錯誤帶系統錯誤碼者設於 `code`.讀下載檔(`fs.readFileSync`)失敗照原生錯誤拋出 | 已做 | `test/unit-fsError.test.mjs` |
+| R-FSE-02 | 逐項函數(`funRemove`、`funAdd`、`funModify`)失敗:該項列 `failed`、不進 `fdDwCurrent`、不搬入 `fdDwStorage`(下輪重試),同輪其餘項照常;本套件不提供階段函數(`funAfterStart`、`funBeforeEnd`) | 已做 | 同上 |
+| R-FSE-03 | 預設 `funAdd`、`funModify` **先寫成功、再移除舊項目**:以 `fsWriteTextAtomic`(暫存檔再改名)寫出新結果,成功後才移除結果資料夾內新結果以外之全部項目(`removeOthers`:資料夾遞迴刪除,檔案與連結只移除本身);寫入失敗(含寫到一半)時舊結果逐位元組不變、不留暫存檔;移除失敗者該項列 `failed`(新結果已寫入、舊項目可能仍在,下輪重試).不另存舊結果副本(主控 2026-11-29 裁定) | 已做 | 同上 |
+| R-FSE-05 | 選項 `fdResultTemp` 已移除(主控 2026-11-29 裁定):不建立、不清空任何暫存結果資料夾;使用端傳入時與其他未知選項同樣忽略(其指向之資料夾、檔案或連結不受影響) | 已做 | 同上(「傳入已移除之選項」案) |
+| R-FSE-04 | 預設 `funRemove` 以 `fs.lstatSync` 判定目標本身(不跟隨連結):不存在(`ENOENT`、`ENOTDIR`)視為已刪除;取不到狀態、或存在而非實體資料夾(檔、符號連結、目錄連結含目標不存在者)拋 `failed to delete result folder` 且不刪、不跟隨連結;實體資料夾才呼叫 `fsDeleteFolder` 並檢查回傳(`fsDeleteFolder` 對目標不存在之連結回傳成功而連結仍在,故不可只靠其回傳) | 已做 | 同上 |
+
+站點全集(`src/WDwdataTweqmp.mjs` 之檔案操作呼叫;盤點指令 `git grep -nE "fs(Create|Delete)Folder\(|fsWriteTextAtomic\(|callFs\(" -- src`):
+
+| 位置 | 呼叫 | 檢查 |
+|---|---|---|
+| 建構期(`fdDwStorageTemp`、`fdDwStorage`、`fdDwAttime`、`fdDwCurrent`、`fdResult`、`fdTaskCpActualSrc`、`fdTaskCpSrc`) | `fsCreateFolder` ×7 | 未檢查(非處理函數;現況與缺口見 `sgud/state/state.md`) |
+| `funRemoveDef` | `fsDeleteFolder` | `chkFsResult`(另有 `getFdItem` 與 lstat 守衛) |
+| `saveResult`(`funAdd`、`funModify`) | `fsCreateFolder`、`fsWriteTextAtomic` | `chkFsResult` |
+| `removeOthers` | `readdirSync`、`lstatSync`、`unlinkSync`(經 `callFs`)、`fsDeleteFolder` | `chkFsResult` |
+
+`fsIsFolder`(回布林)非 `{ error }` 形.預設 `funDownload`、`funGetCurrent` 由 w-dwdata-ftp 提供,其檔案操作不在本套件.
 
 ## R-DOC 文件
 
 | 規則 | 內容 | 狀態 |
 |---|---|---|
-| R-DOC-01 | 行為變更(`parseData` 改為拋錯、預設流程略過殘檔、新增 `checkData`)須於 README 與 JSDoc 明載;公開庫之程式、測試、`sgud/`、README、註解不得寫使用端專案名與本機路徑,需求出處寫「使用端」與 Gitea 編號 | 已做 |
+| R-DOC-01 | 行為變更(`parseData` 改為拋錯、新增 `checkData`、預設流程之失敗與主鍵值限制)須於 README 與 JSDoc 明載;公開庫之程式、測試、`sgud/`、README、註解不得寫使用端專案名與本機路徑,需求出處寫「使用端」與 Gitea 編號 | 已做 |

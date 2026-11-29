@@ -12,13 +12,22 @@
   - 測站列之欄值只要求非空、不含逗號;欄值含 `=`(如 `Stalat==`)時 `checkData` 判有效,而 `parseData` 之 `pv` 以 `=` 切割後取第 2 段(得空值或截斷值).傳輸截斷不會產生此形;不收嚴之理由:無法對真實檔語料全量驗證不誤殺,誤拒完整檔之代價(該檔被略過)高於此形之風險.
 - **未改(待裁示)**:`timeRec` 之格式字串 `'YYYY-MM-DD HH-mm:ss'`(時與分之間為連字號)疑為筆誤,主控裁定本輪不改.
 
-## 預設 funAdd／funModify 之殘檔略過(`WDwdataTweqmp`)
+## 預設 funAdd／funModify 之殘缺檔處理(`WDwdataTweqmp`)
 
-- **現況**:預設流程以 `readAndParse` 先讀檔、先檢測,殘缺則略過(不拋錯、不寫出、不動既有結果、不中止本輪),並以 `change` 事件(`type: 'error'`,`event` 為 `proc-add-check-data` 或 `proc-diff-check-data`)、`srLog.error`、`useShowLog` 為 true 時之 console 通知;三通道互相隔離.殘檔隨本輪移入儲存區,下輪遠端檔重新下載且 hash 不同時以 modify 處理而復原.
-- **對應規則**:R-DEF-01~04.
+- **現況**:下載檔內容殘缺時 `parseData` 拋出 `checkData` 之固定詞彙訊息,該項列 `failed`(不寫出、不動既有結果、不進 `fdDwCurrent`、不搬入儲存區),下輪重試;遠端檔長期殘缺者每輪回報失敗.
+- **對應規則**:R-DEF-01、02、04(R-DEF-03 廢止).
 - **測試**:`test/unit-badFile.test.mjs`(經本機假 FTP 伺服器 `test/lib/fakeFtpServer.mjs`,port 給 0,不連外部服務).
-- **已知缺口(他套件範疇,不在本套件修)**:略過時 funAdd 未拋錯,w-data-scheduler 仍發送 `proc-add-callfun-add` 之 `done`,與 `error` 事件並現,且仍將該新增檔記入任務清單(`fdTaskCpSrc`),下游依任務清單取用者須另依 `type: 'error'` 事件判斷;w-dwdata-ftp 之 `funBeforeEnd` 於主階段失敗時仍移入全部新下載檔.均見 `sgud/feedback/feedback.md`.
+
+## 預設處理函數之檔案操作與主鍵值(`WDwdataTweqmp`,2026-11-29)
+
+- **現況**:預設 `funRemove`、`funAdd`、`funModify` 檢查檔案操作之錯誤,失敗拋固定詞彙(帶系統錯誤碼);失敗項列 `failed`、下輪重試.預設 `funAdd`、`funModify` 原子寫入新結果、成功後才移除舊項目,不另存副本;預設 `funRemove` 不跟隨連結,非實體資料夾列 `failed`;主鍵值須為單一名稱(Windows 另不含冒號,判定於 `src/isItemName.mjs`,與 w-dwdata-ftp 之同名判定各一份,所依賴之 1.1.51 未提供)且結果路徑位於 `fdResult` 內.選項 `fdResultTemp` 已移除(傳入時忽略),本套件不提供 `funAfterStart`、`funBeforeEnd`.行為改變載於 README〈Breaking changes〉.
+- **對應規則**:R-FSE-01~05、R-ID-01.
+- **測試**:`test/unit-fsError.test.mjs`(本機假 FTP 伺服器;真實檔案系統狀況與 `fs` 替身製造失敗)、`test/unit-itemId.test.mjs`.Windows 無建立符號連結權限時,檔案符號連結之 1 案略過(目錄連結與懸空連結案以 junction 涵蓋).
+- **已知缺口(未修)**:
+  - 建構期 7 處 `fsCreateFolder` 不看回傳.各資料夾位置被檔案占用時:`fdDwStorageTemp`、`fdDwStorage`、`fdDwAttime` 於下載階段取消本輪;`fdDwCurrent` 於結束階段記 error、項目每輪重做;`fdResult` 逐項列 `failed`;`fdTagRemove` 僅刪除防抖啟用時使用(未啟用者無作用);**`fdTaskCpActualSrc`、`fdTaskCpSrc` 全程無任何錯誤、各項照列成功**(任務狀態寫入失敗被 wsemi `fsTaskCp` 吞掉,屬 wsemi／排程器,另案).
+  - `srLog.error` 回傳被 reject 之 Promise 時,逐項失敗之紀錄成為未處理之 reject(w-data-scheduler 之行為,見 `sgud/feedback/feedback.md`).
 
 ## 最近一次驗證
 
-- 2026-11-26:基準版本 1.1.39(`package.json` 未改);依賴 w-dwdata-ftp 1.1.40、wsemi 1.9.78;全套 61 案通過(既有 21、新增 40);詳見該輪修正報告.
+- 2026-11-29:基準版本 1.1.49(`package.json` 未改);依賴 w-dwdata-ftp 1.1.51、w-data-scheduler 1.0.78、wsemi 1.9.84;Node 24、Windows;全套 94 案:93 通過、1 略過(檔案符號連結案)、0 失敗;非 Windows 實機未跑(冒號於非 Windows 之判定以參數注入測);詳見該日各輪修正報告.
+- 2026-11-26:基準版本 1.1.39;依賴 w-dwdata-ftp 1.1.40、wsemi 1.9.78;全套 61 案通過(既有 21、新增 40);詳見該輪修正報告.

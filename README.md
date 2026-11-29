@@ -53,10 +53,6 @@ w.fsCleanFolder(fdDwAttime)
 let fdDwCurrent = `./_dwCurrent`
 w.fsCleanFolder(fdDwCurrent)
 
-//fdResultTemp
-let fdResultTemp = './_resultTemp'
-w.fsCleanFolder(fdResultTemp)
-
 //fdResult
 let fdResult = './_result'
 w.fsCleanFolder(fdResult)
@@ -75,7 +71,6 @@ let opt = {
     fdDwStorage,
     fdDwAttime,
     fdDwCurrent,
-    fdResultTemp,
     fdResult,
     fdTaskCpActualSrc,
     fdTaskCpSrc,
@@ -96,6 +91,8 @@ ev.on('change', (msg) => {
     console.log('change', msg)
 })
 // change { event: 'start', msg: 'running...' }
+// change { event: 'proc-callfun-afterStart', msg: 'start...' }
+// change { event: 'proc-callfun-afterStart', msg: 'done' }
 // change { event: 'proc-callfun-download', msg: 'start...' }
 // change { event: 'proc-callfun-download', num: 2, msg: 'done' }
 // change { event: 'proc-callfun-getCurrent', msg: 'start...' }
@@ -125,10 +122,57 @@ else {
     console.log(r.msg) // 'invalid c: must end with a line break', etc.
 }
 ```
-The default `funAdd` and `funModify` of `WDwdataTweqmp` check the file before touching the result folder. An incomplete file is skipped: nothing is written, the existing result is kept, and the other files of the same run are still processed. The skip is reported through a `change` event with `type: 'error'` (`event` is `'proc-add-check-data'` or `'proc-diff-check-data'`, with `id` and `msg`), `srLog.error`, and, when `useShowLog` is true, one line on the console; these three channels are independent of each other. The skipped file stays in the storage folder; when the remote file is downloaded again and its hash differs, it is processed as a modification and the result is replaced.
+The default `funAdd` and `funModify` of `WDwdataTweqmp` parse the file before touching the result folder, so an incomplete file makes them throw the same message as `parseData`: the item is listed in `failed` (with an `error` event of `proc-add-callfun-add` or `proc-diff-callfun-modify`), nothing is written, the existing result is kept, the file is not copied into the storage folder, `fdDwCurrent` is not updated, and the other files of the same run are still processed. It is processed again in the next round; while the remote file stays incomplete, every round reports the failure.
 
-If you pass your own `funAdd` or `funModify` that calls `parseData`, an incomplete file makes `parseData` throw, which makes the scheduler used by `w-dwdata-ftp` (`w-data-scheduler`) cancel the remaining files of that run; catch the error yourself or call `checkData` first.
-
-A skipped new file is still recorded as processed in the task list (`fdTaskCpSrc`) by the scheduler, so a consumer that follows the task list must use the `type: 'error'` event to know that no result folder exists for that file.
+Your own `funAdd` or `funModify` that calls `parseData` behaves the same way. If you want to skip an incomplete file instead of failing it, catch the error yourself or call `checkData` first.
 
 Limitation: a file truncated exactly at a line break after at least one station record has the same structure as a complete file with fewer stations, so it cannot be detected from the content. Verify the file size (or the station count the data source is expected to provide) in the download layer or in your application.
+
+#### Result folders and item ids
+The default functions keep one folder `fdResult/<id>` per item. The default `funAdd` and `funModify` write the new result atomically (a temporary file renamed into place) and remove the other entries of that folder only after the write succeeds, so the existing result is kept when writing fails.
+
+The default `funAdd`, `funModify` and `funRemove` require the item id to be a single name: converted to a string it must not be empty, `'.'` or `'..'`, must not contain `/`, a backslash or a NUL character, on Windows it also must not contain a colon (`:`), and `fdResult/<id>` must lie inside `fdResult`. Otherwise the item is listed in `failed` and no file is touched. Data file names downloaded by the default `funDownload` satisfy this.
+
+## Breaking changes
+
+### The default processing functions report file operation errors instead of treating them as success
+Applies to the release after 1.1.49.
+
+- **Before**: the default `funAdd`, `funModify` and `funRemove` ignored the `{ error }` returned by the `wsemi` file functions. A failed delete or clean (for example a locked file) was reported as success: the item was recorded as processed in `fdDwCurrent` and was never processed again. The default `funRemove` reported success without deleting anything when the result item path was a file, a symbolic link or a junction.
+- **After**: a failure throws an `Error` with a fixed message that contains no path and no original error text. `code` is set when the original error has a system error code such as `EPERM`.
+  - `funRemove`, `funAdd`, `funModify`: the item emits an `error` event, is listed in `failed` and in the `warn` event `fail-items-stage-main`, is not applied to `fdDwCurrent`, and is processed again in the next round.
+- Messages: `failed to create result folder`, `failed to write result file`, `failed to remove old result files`, `failed to delete result folder`. Errors of reading a downloaded file are the native errors of Node.js, as before.
+- The default `funRemove` treats a missing result folder as already removed. If the result item path exists but is not a real folder (a file, a symbolic link or a junction), the item is reported as failed and nothing is deleted; links are not followed.
+- **Migration**:
+  - If a result item folder `fdResult/<id>` is a symbolic link or a junction, the default `funAdd` and `funModify` now report that item as failed instead of writing into the link target.
+  - If the result item path is a file, a symbolic link or a junction, the default `funRemove` now reports that item as failed (before: reported as success with nothing deleted). Remove it by hand.
+
+### The default funAdd and funModify write the new result before removing old files
+Applies to the release after 1.1.49.
+
+- **Before**: the default `funModify` copied the old result folder to `fdResultTemp`, then both default functions cleaned the result folder and wrote the new file. If the backup or the write failed, the old result could be lost.
+- **After**: the new result is written atomically (a temporary file renamed into place) and only after that the other entries of `fdResult/<id>` are removed (links are removed without following them). If writing fails, the existing result is kept byte for byte. If removing old entries fails, the new result has been written, old entries may remain, and the item is listed in `failed` and processed again.
+- The default `funModify` no longer copies the old result anywhere (the option `fdResultTemp` has been removed, see below).
+- **Migration**:
+  - If you read the previous result from `fdResultTemp` during a round, use your own `funModify` that keeps a copy.
+  - On Windows, an existing result file with the same name that is read-only now makes the item fail.
+
+### The option fdResultTemp has been removed
+Applies to the release after 1.1.49.
+
+- **Before**: the folder `opt.fdResultTemp` (default `'./_resultTemp'`) was created at start-up and cleaned at the start and the end of each round; it held the copy of the old result made by the default `funModify`.
+- **After**: `fdResultTemp` is no longer an option. Like any other unknown option it is ignored: the folder is neither created nor cleaned, and its existing contents are left as they are.
+- **Migration**: remove `fdResultTemp` from your options and delete a leftover folder yourself if you do not need it. If your own functions used it as a temporary folder, create and clean it yourself.
+
+### Incomplete data files make the item fail
+Applies to the release after 1.1.49.
+
+- **Before**: the default `funAdd` and `funModify` skipped an incomplete file. The item was recorded as processed (`fdDwCurrent`, the task list `fdTaskCpSrc` and the storage folder), and the skip was reported by an `error` event `proc-add-check-data` or `proc-diff-check-data`.
+- **After**: the item is listed in `failed` with the fixed message of `checkData`, reported by the `error` event `proc-add-callfun-add` or `proc-diff-callfun-modify` (and `srLog.error`, and the console when `useShowLog` is true). It is not recorded as processed and is processed again in the next round, so a remote file that stays incomplete is reported as failed in every round.
+- **Migration**: the events `proc-add-check-data` and `proc-diff-check-data` no longer exist; use the `error` events above or the `failed` list.
+
+### Item ids must be a single name
+Applies to the release after 1.1.49.
+
+- **After**: the default `funAdd`, `funModify` and `funRemove` list an item as failed, without touching any file, when its id is not a single name, or on Windows contains a colon (`:`) (`invalid id: must be a single file or folder name`), or when `fdResult/<id>` is not inside `fdResult` (`invalid id: result folder must be inside fdResult`, for example when `fdResult` is a drive-relative path such as `C:`).
+- **Migration**: a custom `funDownload` or `funGetCurrent` used with the default functions must give such ids.

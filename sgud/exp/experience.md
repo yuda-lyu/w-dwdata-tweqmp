@@ -12,12 +12,23 @@
 
 ## 預設流程(2026-11-26,Gitea #213)
 
-- 預設 funAdd 若對殘檔拋錯,w-data-scheduler 設 `msgExit` 並取消其後之項目,而 w-dwdata-ftp 於結束前仍把本輪全部新下載檔移入儲存區,其後之完整檔被視為已存在而永久遺失;故預設流程必須自行攔截殘檔並略過,不得使 funAdd 拋錯.
-- 通知殘檔之三個通道(`change` 事件、`srLog.error`、console)須各自隔離:同步拋錯與回傳被 reject 之 Promise 皆須吞掉(後者否則成為未處理之 reject);使用端之 `srLog.error` 或監聽函數失效不得使略過失敗.
-- funAdd、funModify 由 w-data-scheduler 延遲(`delay(1)`)後才啟動,故 `WDwdataFtp` 回傳後再指派之 `ev` 於略過紀錄時必已可用.
+- (當時之依賴行為,2026-11-29 起不再適用)預設 funAdd 若對殘檔拋錯,w-data-scheduler 設 `msgExit` 並取消其後之項目,而 w-dwdata-ftp 於結束前仍把本輪全部新下載檔移入儲存區;當時故以略過處理.現行依賴之逐項失敗不中止本輪、失敗項不搬入儲存區,已改為拋錯列 `failed`(R-DEF-02).依賴行為改變後,依其理由訂立之規則要重新檢視.
+- 改走排程器之逐項失敗通道後,通道隔離由排程器負責:`srLog.error` 同步拋錯與監聽函數拋錯不影響其餘項;回傳被 reject 之 Promise 則成為未處理之 reject(本機假 FTP 探測).
+
+## 檔案操作之錯誤與連結(2026-11-29)
+
+- wsemi 之 `fsDeleteFolder`、`fsExists` 系以 `statSync`(跟隨連結)判定存在:對目標不存在之目錄連結、指向檔案之目錄連結,`fsDeleteFolder` 回傳成功而連結仍在;須分辨「不存在」與「是連結」時,以 `fs.lstatSync` 判定.`fsIsFolder` 對連結回 false,故預設 funAdd／funModify 遇連結於 `fsCreateFolder` 即回 error,不寫入連結目標.
+- `fsCopyFolder` 之目的位置為目錄連結時會經連結寫入(本套件現已不使用該函數).
+- `fsWriteTextAtomic`(暫存檔再改名):目的為僅大小寫不同之舊檔時以新名取代;目的為資料夾、目錄連結或唯讀檔時回 `EPERM`(重試後)而原物不動,失敗時自行移除暫存檔;上層資料夾不存在時自動建立(含經由連結),故結果資料夾仍須先以 `fsIsFolder`／`fsCreateFolder` 判定.
+- 「先清空再寫入」會在寫入失敗時遺失舊內容;原子寫入後才移除其他項目,寫入失敗之情形不需備份.
+- Windows 上 `lstat` 父層為檔案之路徑回 `ENOENT`,他平台回 `ENOTDIR`,兩者皆為「不存在」.
+- Windows(NTFS)上含冒號之名稱未必是同名之新項目(磁碟代號、資料流寫法),只擋分隔字元與 `..` 之名稱檢查不足,以名稱組本機路徑前須另拒冒號;非 Windows 之冒號為一般字元,判定以平台參數注入即可在單一平台測兩種行為.Node 24 之 `fs` 對尾端之點或空白與保留裝置名照原名處理.
+- 增量模式(`useExpandOnOldFiles`)下,預設 `funGetCurrent` 讀 `fdDwStorage`,新清單含儲存區既有檔,故預設流程不會觸發 `funRemove`;測 `funRemove` 須自訂 `funGetCurrent`(例如讀 `fdDwCurrent`)使目標僅存於既有清單.排程器於新清單為空時直接取消(`no data`),自訂 `funDownload` 回空陣列無法測刪除.
 
 ## 測試
 
+- 以 `node:test` 之 `mock.method(fs, ...)` 對指定路徑製造系統錯誤時,測試自身之讀取(走訪資料夾之 `lstatSync` 等)也會命中替身;對讀取類函數以呼叫次數上限(只擋第 1 次)限定.
+- 建立目錄連結之測試用 `fs.symlinkSync(target, path, 'junction')`(Windows 免權限);清除資料夾前先逐一 `unlinkSync` 其下之連結,不遞迴穿過.
 - 測試之臨時資料夾放 `test/_tmp/<案名>/`(已 gitignore),測完由測試自己刪除;假 FTP 伺服器 port 給 0.
 - 驗證「未處理之 Promise reject」以在測試內暫掛 `process.on('unhandledRejection')` 計數,讓出一次 `setImmediate` 後再移除,不依賴固定延時.
 - 各 `src/` 檔依 `.editorconfig` 為 CRLF;以編輯工具改檔後須以 `file` 與 `git diff --stat` 確認行尾未被改變.

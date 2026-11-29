@@ -50,10 +50,6 @@ describe('multi', function() {
         let fdDwCurrent = `./${tag}_dwCurrent`
         w.fsCleanFolder(fdDwCurrent)
 
-        //fdResultTemp
-        let fdResultTemp = `./${tag}_resultTemp`
-        w.fsCleanFolder(fdResultTemp)
-
         //fdResult
         let fdResult = `./${tag}_result`
         w.fsCleanFolder(fdResult)
@@ -100,7 +96,6 @@ describe('multi', function() {
                 fdDwStorage,
                 fdDwAttime,
                 fdDwCurrent,
-                fdResultTemp,
                 fdResult,
                 fdTaskCpActualSrc,
                 fdTaskCpSrc,
@@ -152,7 +147,6 @@ describe('multi', function() {
         w.fsDeleteFolder(fdDwStorage)
         w.fsDeleteFolder(fdDwAttime)
         w.fsDeleteFolder(fdDwCurrent)
-        w.fsDeleteFolder(fdResultTemp)
         w.fsDeleteFolder(fdResult)
         w.fsDeleteFolder(fdTaskCpActualSrc)
         w.fsDeleteFolder(fdTaskCpSrc)
