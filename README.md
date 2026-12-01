@@ -133,7 +133,24 @@ The default functions keep one folder `fdResult/<id>` per item. The default `fun
 
 The default `funAdd`, `funModify` and `funRemove` require the item id to be a single name: converted to a string it must not be empty, `'.'` or `'..'`, must not contain `/`, a backslash or a NUL character, on Windows it also must not contain a colon (`:`), any of `<` `>` `"` `|` `?` `*` or a control character (U+0001 to U+001F), and `fdResult/<id>` must lie inside `fdResult`. Otherwise the item is listed in `failed` and no file is touched; the other items of the round are processed as usual. Data file names downloaded by the default `funDownload` satisfy this.
 
+#### Folder options, `timeToleranceRemove` and `opt`
+The folders that are written, emptied or deleted are never replaced by a default when the given value is invalid. These are the folder options `fdTagRemove`, `fdDwStorageTemp`, `fdDwStorage`, `fdDwAttime`, `fdDwCurrent`, `fdResult`, `fdTaskCpActualSrc` and `fdTaskCpSrc` (this package has no folder option that is only read). A value that is given but invalid (not a string, an empty string, a string containing NUL, or a getter that throws) makes the returned promise reject with a fixed message that does not contain the value, `invalid opt.<key>: must be a non-empty string` or `invalid opt.<key>: must not contain a NUL character`, before anything is created, emptied, downloaded or written. `undefined` and `null` count as not given and the default is used. The folders are created by `w-dwdata-ftp` only after every option has been checked.
+
+`timeToleranceRemove` (milliseconds; `0`, the default, turns the debounce of deletions off) decides when results are deleted, so it is never replaced by a default either: it must be an integer from `0` to `Number.MAX_SAFE_INTEGER`, as a number or a decimal string. Any other given value (for example `Infinity`, `'0x10'`, a negative number, a fraction, a non-numeric value, or a getter that throws) rejects with `invalid opt.timeToleranceRemove: must be a non-negative safe integer`, before anything is created. `undefined` and `null` count as not given.
+
+`opt` must be a plain object (its prototype is `Object.prototype` or `null`); only its own properties are read, each once. Any other `opt` (an array, a function, a class instance, a string, a revoked proxy) rejects with `invalid opt: must be a readable object`, because it might hold these options. The other options (`srLog`, `useShowLog`, `funDownload`, `funGetCurrent`, `funAdd`, `funModify`, `funRemove`) are handled as before: an unexpected value counts as not given. When the default `funDownload` is used, `st.fdDownloadTemp` (the temp folder of `w-ftp`) is checked by `w-dwdata-ftp` in the same way, before any folder is created.
+
 ## Breaking changes
+
+### Invalid folder options, `timeToleranceRemove` and `opt` are rejected
+Applies to the release after 1.1.59 (`wsemi` 1.9.93 or later, `w-dwdata-ftp` 1.1.63 or later).
+
+- **Before**: a folder option that was not a non-empty string (an empty string, a number, an object) was silently replaced by its default folder under the working directory (such as `./_dwStorageTemp`, which is emptied in every round); a string containing NUL was used as given. `timeToleranceRemove` was replaced by `0` (no debounce) unless it was a non-negative integer or a numeric string, and `Infinity` was passed on as a huge number. An `opt` that was not a plain object but carried the options as properties (an array, a function, a class instance) was read like a plain object. The folders were created one by one while the options were read.
+- **After**: the returned promise rejects with the fixed messages above, before any folder is created, emptied or written and before anything is downloaded (the folders are created by `w-dwdata-ftp` after all options have passed). An invalid `timeToleranceRemove` rejects with `invalid opt.timeToleranceRemove: must be a non-negative safe integer`, an `opt` that is not a plain object with `invalid opt: must be a readable object`. With the default `funDownload`, an invalid `st.fdDownloadTemp` also rejects before any folder is created (`invalid st.fdDownloadTemp: …`, from `w-dwdata-ftp`). `undefined` and `null` still mean "not given".
+- **Migration**:
+  - Give a non-empty string without NUL, or `undefined`/`null` (or leave the key out), for each folder option; handle the rejection of `WDwdataTweqmp`.
+  - For a debounce that practically never ends use `Number.MAX_SAFE_INTEGER` instead of `Infinity`; to turn it off give `0` or leave the option out.
+  - Copy options that come from a class instance or `Object.create(defaults)` into a plain object, for example `{ ...defaults, ...own }`.
 
 ### The default processing functions report file operation errors instead of treating them as success
 Applies to the release after 1.1.49.

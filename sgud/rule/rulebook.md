@@ -57,12 +57,41 @@
 
 | 位置 | 呼叫 | 檢查 |
 |---|---|---|
-| 建構期(`fdDwStorageTemp`、`fdDwStorage`、`fdDwAttime`、`fdDwCurrent`、`fdResult`、`fdTaskCpActualSrc`、`fdTaskCpSrc`) | `fsIsFolder`、`fsCreateFolder` ×7 | 未檢查(非處理函數;現況與缺口見 `sgud/state/state.md`) |
+| 建構期 | (無:2026-12-02 起本套件不自行建立資料夾,7 個資料夾由 w-dwdata-ftp 於其全部檢測通過後建立,見 R-WT-04;原 `fsIsFolder`、`fsCreateFolder` ×7 已移除) | — |
 | `funRemoveDef` | `lstatSync`(是否存在)、`fsIsFolder`(經 `callFs`)、`fsDeleteFolder` | `chkFsResult`(另有 `getFdItem` 守衛) |
 | `saveResult`(`funAdd`、`funModify`) | `readFileSync`、`fsIsFolder`、`fsCreateFolder`、`fsWriteTextAtomic` | `fsCreateFolder`、`fsWriteTextAtomic` 經 `chkFsResult` |
 | `removeOthers` | `readdirSync`、`lstatSync`、`fsIsFolder`、`rmdirSync`、`unlinkSync`(皆經 `callFs`)、`fsDeleteFolder` | `chkFsResult` |
 
 預設 `funDownload`、`funGetCurrent` 由 w-dwdata-ftp 提供,其檔案操作不在本套件.
+
+## R-WT 寫入目標之路徑、刪除時機與 opt 讀取(`src/WDwdataTweqmp.mjs`;主控 2026-12-02 裁排,比照 w-dwdata-ftp 1.1.63)
+
+依據 dspec〈輸入參數之檢測機制〉§4 K3 例外(決定資料口徑、寫入目標、刪除時機者給了而無效即拒)與第 660 行〈寫入或刪除目標之路徑 opt 比照〉、V4 丙(opt 以 wsemi `getOptReader` 讀,只讀一般物件之自有屬性、每鍵只取一次;有嚴格鍵之入口對非一般物件之 opt 拒收).
+
+| 規則 | 內容 | 狀態 | 測試 |
+|---|---|---|---|
+| R-WT-01 | 8 個資料夾鍵(`fdTagRemove`、`fdDwStorageTemp`、`fdDwStorage`、`fdDwAttime`、`fdDwCurrent`、`fdResult`、`fdTaskCpActualSrc`、`fdTaskCpSrc`)皆為寫入、清空或刪除目標:給了而無效(非原始字串〔含包裝 String 物件〕、空字串、含 NUL、讀取拋錯)即拋固定訊息(V19,不回顯值與原錯誤,不改用預設):`invalid opt.<key>: must be a non-empty string` 或 `invalid opt.<key>: must not contain a NUL character`(判定交 wsemi `chkPath`,`rdFd` = `rd.strict` 加 `chkPath`,與 w-dwdata-ftp 1.1.63 之 `rdFd` 同形);`undefined`、`null` 視為未給取預設.本函數為 async,故為回傳之 Promise reject;先於任何建夾、清空、下載與寫檔(8 鍵與 `timeToleranceRemove` 全數檢測完成才進入 `WDwdataFtp`) | 已做 | `test/unit-writeTarget.test.mjs`(8 鍵各 4 種無效值、存取器拋錯 8 鍵、`null`／`undefined` 取預設)、`test/unit-optReader.test.mjs`(各鍵經 `rdFd` 恰 1 處)、`test/unit-passThrough.test.mjs`(拒絕時 WDwdataFtp 完全不被呼叫、有效與預設時之轉傳值) |
+| R-WT-02 | `timeToleranceRemove` 決定刪除時機,屬 K3 例外:給了而無效即拋固定訊息 `invalid opt.timeToleranceRemove: must be a non-negative safe integer`(V19、不回顯、不警告、不改用預設);判準為 wsemi `iseint(v, { use: 'safe', min: 0 })`(0 至 `Number.MAX_SAFE_INTEGER` 之整數或其十進位數字字串;不取用途 `'timer'` 之上限,防抖時長於排程器只作時間差比較),通過後以 `cint` 轉為數值(`+ 0` 使 `-0` 為 `0`);`undefined`、`null` 為 0(不防抖).wsemi 之 `rd.int` 遇無效取預設而不拋錯,故以 `rd.strict` 配 `iseint` 判定.舊讀法(`isp0int` 加 `cdbl`)已移除:`Infinity`、`'Infinity'`、超出安全整數、`'0x10'`、有損之數字字串、負數、小數、非數字、讀取拋錯等原靜默改 0 或轉成大數交下游,現即拒 | 已做 | `test/unit-writeTarget.test.mjs`(有效 9 值〔含大於計時器上限〕、無效 20 值、存取器拋錯、未給 3 種;以排程器於防抖啟用時寫刪除標記檔之成敗觀察是否啟用)、`test/unit-passThrough.test.mjs`(無效值不呼叫 WDwdataFtp;轉傳值為數值、`-0` 為 `0`) |
+| R-WT-03 | `opt` 一律經 wsemi `getOptReader('w-dwdata-tweqmp WDwdataTweqmp', opt)` 讀取(單一擁有者;本套件不再用 lodash `get`、`isestr`、`isp0int`、`cdbl` 讀 opt):只讀一般物件之自有屬性、每鍵只取一次.本函數讀嚴格鍵,故 `opt` 給了而非一般物件(陣列、函數、字串、數字、布林、類別實例、已撤銷之 Proxy 等)即拋 `invalid opt: must be a readable object`(其可能含上列鍵,視為未給將靜默退回預設夾);`undefined`、`null` 為未給.其餘鍵(`srLog`、`useShowLog`、`funDownload`、`funGetCurrent`、`funAdd`、`funModify`、`funRemove`)之處置不變(非預期之輸入視為未給改用預設),以 `rd.read` 取原值後沿用原檢查,不輸出 `opt.debug` 警告(本套件不文件化 `debug`);讀取拋錯(存取器)者視為未給 | 已做 | `test/unit-writeTarget.test.mjs`(opt 非一般物件 7 種、`opt` 未給 3 種、未列鍵 2 案)、`test/unit-optReader.test.mjs`、`test/unit-passThrough.test.mjs`(opt 非一般物件不呼叫 WDwdataFtp;每鍵恰讀 1 次、轉傳之值為檢測當下所讀;未列鍵之轉傳值) |
+| R-WT-04 | 本套件不自行建立資料夾(2026-12-02 移除建構期 7 處 `fsIsFolder`／`fsCreateFolder`):w-dwdata-ftp(1.1.63 起)於其全部檢測(8 鍵、`timeToleranceRemove`、預設下載函數時之 `st.fdDownloadTemp`)通過後才建立同一組 7 個資料夾,故本套件之檢測與其檢測皆先於任何建夾;`st.fdDownloadTemp`(w-ftp 下載暫存區,寫入目標)給了而無效且使用預設下載函數時,由 w-dwdata-ftp 拒絕(`invalid st.fdDownloadTemp: …`),本套件不讀 `st`、僅原樣轉傳.建夾之實際狀況(位置被檔案占用等)之處置見 R-FSE-06 | 已做 | `test/unit-writeTarget.test.mjs`(`st.fdDownloadTemp` 4 種無效值後無任何建夾)、`test/unit-optReader.test.mjs`(`fsCreateFolder` 僅出現於 `saveResult`) |
+| R-WT-05 | 接線:`getOptReader` 於 `WDwdataTweqmp` 內只呼叫 1 處、各資料夾鍵經 `rdFd` 恰 1 處且不以 `rd`／`rd.read` 讀取、`timeToleranceRemove` 經 `rd.strict` 配 `iseint` 恰 1 處並以 `cint` 轉值、其餘七鍵各經 `rd.read` 恰 1 處;8 鍵與 `timeToleranceRemove` 之讀取位置先於 `await WDwdataFtp(`;匯出維持只有預設匯出 `WDwdataTweqmp` | 已做 | `test/unit-optReader.test.mjs`(含掃描器盲點自測) |
+
+**路徑類 opt 分類表**(每個鍵之寫入、清空、刪除處與處置;本套件無「只供讀取之本機路徑 opt」,故無依 K3 改預設者):
+
+| 參數 | 用途(寫入、清空、刪除處) | 讀取處 | 處置 | 理由 |
+|---|---|---|---|---|
+| `opt.fdTagRemove` | 刪除防抖之標記檔,w-data-scheduler 寫入與刪除 | `src/WDwdataTweqmp.mjs` 之 `rdFd('fdTagRemove', …)` | 即拒 | 寫入、刪除目標 |
+| `opt.fdDwStorageTemp` | 下載目標;下載前、取消之輪、搬移後由 w-dwdata-ftp 清空;本套件預設 `funAdd`／`funModify` 自其讀下載檔 | 同上 | 即拒 | 清空、寫入目標 |
+| `opt.fdDwStorage` | 搬入檔案(增量模式累積) | 同上 | 即拒 | 寫入目標 |
+| `opt.fdDwAttime` | 每輪清空並寫 hash 檔 | 同上 | 即拒 | 清空、寫入目標 |
+| `opt.fdDwCurrent` | w-dwdata-builder 寫入與刪除 hash 檔 | 同上 | 即拒 | 寫入、刪除目標 |
+| `opt.fdResult` | 預設 `funAdd`／`funModify` 寫入、預設 `funRemove` 刪除 `fdResult/<id>` | 同上 | 即拒 | 寫入、刪除目標 |
+| `opt.fdTaskCpActualSrc` | w-data-scheduler 寫任務狀態 | 同上 | 即拒 | 寫入目標 |
+| `opt.fdTaskCpSrc` | w-data-scheduler 寫任務狀態 | 同上 | 即拒 | 寫入目標 |
+| `st.fdDownloadTemp`(經轉傳) | w-ftp 寫 `.part` 暫存檔、不存在時建立(使用預設下載函數時) | 本套件不讀;w-dwdata-ftp 之 `readDownloadTemp` | 即拒(由 w-dwdata-ftp) | 寫入目標(會寫入之快取夾) |
+| `st.fdIni` | 遠端來源資料夾,只列舉與下載 | 本套件不讀(轉傳) | 維持 K3(w-dwdata-ftp 之處置) | 只供讀取,非本機路徑 |
+
+盤點指令:`git grep -nE "rdFd\(|rd\.(strict|read)\(|getOptReader\(|chkPath\(" -- src`(8 個 `rdFd`、1 個 `rd.strict` 之 `timeToleranceRemove`、7 個 `rd.read`、1 個 `getOptReader`、`rdFd` 內 1 個 `rd.strict` 與 1 個 `chkPath`).
 
 ## R-DOC 文件
 

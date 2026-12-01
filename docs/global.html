@@ -151,13 +151,17 @@
 <p>預設之funAdd與funModify以parseData解析下載檔，內容殘缺(傳輸中斷之殘檔等)時parseData拋出checkData之固定詞彙訊息(不含內容)，該項列為失敗(其餘項照常處理)：
 不寫出任何結果、不動既有結果、不進fdDwCurrent、不搬入fdDwStorage，下輪重試；遠端檔案長期殘缺者每輪回報失敗。
 自訂funAdd與funModify若呼叫parseData，遇殘缺內容時亦同；要略過殘缺檔案而不列為失敗者，須自行try-catch或先以checkData檢測</p>
-<p>任務紀錄資料夾(fdTaskCpSrc、fdTaskCpActualSrc)無法建立或使用時(如該位置為檔案、其紀錄檔fpHash.json位置為資料夾)，本函數回傳之Promise於建構時即reject固定訊息'invalid fdTaskCpSrc: can not be created or used as a folder'(或fdTaskCpActualSrc之同形訊息，不帶路徑)，不進行任何下載與處理(w-data-scheduler 1.0.80起)</p></li></ul></dd>
+<p>任務紀錄資料夾(fdTaskCpSrc、fdTaskCpActualSrc)無法建立或使用時(如該位置為檔案、其紀錄檔fpHash.json位置為資料夾)，本函數回傳之Promise於建構時即reject固定訊息'invalid fdTaskCpSrc: can not be created or used as a folder'(或fdTaskCpActualSrc之同形訊息，不帶路徑)，不進行任何下載與處理(w-data-scheduler 1.0.80起)</p>
+<p>寫入、清空或刪除目標之資料夾鍵(fdTagRemove、fdDwStorageTemp、fdDwStorage、fdDwAttime、fdDwCurrent、fdResult、fdTaskCpActualSrc、fdTaskCpSrc)與決定刪除時機之timeToleranceRemove，給了而無效(資料夾鍵為非字串、空字串、含NUL、讀取拋錯；timeToleranceRemove為非0至Number.MAX_SAFE_INTEGER之整數或其數字字串、讀取拋錯)時，
+本函數回傳之Promise即reject固定訊息(如'invalid opt.fdResult: must be a non-empty string'、'invalid opt.fdResult: must not contain a NUL character'、'invalid opt.timeToleranceRemove: must be a non-negative safe integer'，不含輸入值與原錯誤)，不改用預設，先於任何建立資料夾、清空、下載與寫檔；undefined與null視為未給，用預設。
+opt給了而非一般物件(陣列、函數、字串、類別實例、已撤銷之Proxy等)亦reject'invalid opt: must be a readable object'；opt只讀一般物件之自有屬性、每鍵只取一次。本函數不自行建立資料夾，各資料夾由w-dwdata-ftp於全部檢測通過後建立。
+其餘鍵(srLog、useShowLog、funDownload、funGetCurrent、funAdd、funModify、funRemove)之處置不變：非預期之輸入視為未給(改用預設)。st.fdDownloadTemp(預設下載函數之下載暫存資料夾)由w-dwdata-ftp檢測，給了而無效同樣reject且先於任何建立資料夾</p></li></ul></dd>
     
 
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="WDwdataTweqmp.mjs.html">WDwdataTweqmp.mjs</a>, <a href="WDwdataTweqmp.mjs.html#line162">line 162</a>
+        <a href="WDwdataTweqmp.mjs.html">WDwdataTweqmp.mjs</a>, <a href="WDwdataTweqmp.mjs.html#line167">line 167</a>
     </li></ul></dd>
     
 
@@ -577,7 +581,7 @@
                 </td>
             
 
-            <td class="description last"><p>輸入設定物件，預設{}；未列於下方之鍵(含已移除之fdResultTemp)忽略，不建立亦不清空其指向之資料夾</p>
+            <td class="description last"><p>輸入設定物件，須為一般物件(給了而非一般物件即reject)，預設{}；未列於下方之鍵(含已移除之fdResultTemp)忽略，不建立亦不清空其指向之資料夾</p>
                 <h6>Properties</h6>
                 
 
@@ -640,7 +644,7 @@
                 </td>
             
 
-            <td class="description last"><p>輸入暫存標記為刪除數據資料夾字串，預設'./_tagRemove'</p></td>
+            <td class="description last"><p>輸入暫存標記為刪除數據資料夾字串(寫入與刪除目標)，須為非空且不含NUL之字串，給了而無效即reject，預設'./_tagRemove'</p></td>
         </tr>
 
     
@@ -680,7 +684,7 @@
                 </td>
             
 
-            <td class="description last"><p>輸入最新下載檔案存放資料夾字串，預設'./_dwStorageTemp'</p></td>
+            <td class="description last"><p>輸入最新下載檔案存放資料夾字串(清空與寫入目標)，須為非空且不含NUL之字串，給了而無效即reject，預設'./_dwStorageTemp'</p></td>
         </tr>
 
     
@@ -720,7 +724,7 @@
                 </td>
             
 
-            <td class="description last"><p>輸入合併儲存檔案資料夾字串，預設'./_dwStorage'</p></td>
+            <td class="description last"><p>輸入合併儲存檔案資料夾字串(寫入目標)，須為非空且不含NUL之字串，給了而無效即reject，預設'./_dwStorage'</p></td>
         </tr>
 
     
@@ -760,7 +764,7 @@
                 </td>
             
 
-            <td class="description last"><p>輸入當前下載供比對hash用之數據資料夾字串，預設'./_dwAttime'</p></td>
+            <td class="description last"><p>輸入當前下載供比對hash用之數據資料夾字串(清空與寫入目標)，須為非空且不含NUL之字串，給了而無效即reject，預設'./_dwAttime'</p></td>
         </tr>
 
     
@@ -800,7 +804,7 @@
                 </td>
             
 
-            <td class="description last"><p>輸入已下載供比對hash用之數據資料夾字串，預設'./_dwCurrent'</p></td>
+            <td class="description last"><p>輸入已下載供比對hash用之數據資料夾字串(寫入與刪除目標)，須為非空且不含NUL之字串，給了而無效即reject，預設'./_dwCurrent'</p></td>
         </tr>
 
     
@@ -840,7 +844,7 @@
                 </td>
             
 
-            <td class="description last"><p>輸入已下載數據所連動生成數據資料夾字串，預設'./_result'</p></td>
+            <td class="description last"><p>輸入已下載數據所連動生成數據資料夾字串(寫入與刪除目標)，須為非空且不含NUL之字串，給了而無效即reject，預設'./_result'</p></td>
         </tr>
 
     
@@ -880,7 +884,7 @@
                 </td>
             
 
-            <td class="description last"><p>輸入任務狀態之來源端完整資料夾字串，預設'./_taskCpActualSrc'</p></td>
+            <td class="description last"><p>輸入任務狀態之來源端完整資料夾字串(寫入目標)，須為非空且不含NUL之字串，給了而無效即reject，預設'./_taskCpActualSrc'</p></td>
         </tr>
 
     
@@ -920,7 +924,7 @@
                 </td>
             
 
-            <td class="description last"><p>輸入任務狀態之來源端資料夾字串，預設'./_taskCpSrc'</p></td>
+            <td class="description last"><p>輸入任務狀態之來源端資料夾字串(寫入目標)，須為非空且不含NUL之字串，給了而無效即reject，預設'./_taskCpSrc'</p></td>
         </tr>
 
     
@@ -1133,7 +1137,7 @@
             <td class="type">
             
                 
-<span class="param-type">Number</span>
+<span class="param-type">Integer</span>
 
 
 
@@ -1160,7 +1164,7 @@
                 </td>
             
 
-            <td class="description last"><p>輸入刪除任務之防抖時長，單位ms，預設0，代表不使用</p></td>
+            <td class="description last"><p>輸入刪除任務之防抖時長，單位ms，須為0至Number.MAX_SAFE_INTEGER之整數(亦收數字字串，檢測通過即轉為數值)，0代表不使用；決定刪除時機，給了而無效(Infinity、超出安全整數、十六進位字串、負數、小數、非數字、讀取拋錯等)即reject固定訊息'invalid opt.timeToleranceRemove: must be a non-negative safe integer'(不含輸入值，不改用預設)，undefined與null視為未給，預設0</p></td>
         </tr>
 
     
@@ -1648,7 +1652,7 @@
 <br class="clear">
 
 <footer>
-    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Wed Dec 02 2026 03:11:17 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Wed Dec 02 2026 04:50:10 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
 </footer>
 
 <script>prettyPrint();</script>

@@ -24,12 +24,20 @@
 - **對應規則**:R-FSE-01~06、R-ID-01.
 - **測試**:`test/unit-fsError.test.mjs`(本機假 FTP 伺服器;真實檔案系統狀況與 `fs` 替身製造失敗;掛載點型目錄連結案僅 Windows,建立方法 `test/lib/mountLink.mjs`)、`test/unit-itemId.test.mjs`.Windows 無建立符號連結權限時,檔案符號連結之 1 案略過(目錄連結與懸空連結案以 junction 涵蓋).
 - **已知缺口(未修)**:
-  - 建構期 7 處 `fsCreateFolder` 不看回傳.各資料夾位置被檔案占用時:`fdDwStorageTemp`、`fdDwStorage`、`fdDwAttime` 於下載階段取消本輪;`fdDwCurrent` 於結束階段記 error、項目每輪重做;`fdResult` 逐項列 `failed`;`fdTagRemove` 僅刪除防抖啟用時使用(未啟用者無作用);`fdTaskCpActualSrc`、`fdTaskCpSrc` 於建構時 reject(R-FSE-06).
+  - 建構期之 7 處 `fsCreateFolder` 不看回傳(2026-12-02 起由 w-dwdata-ftp 執行,本套件原有之同形建立已移除,見 R-WT-04).各資料夾位置被檔案占用時:`fdDwStorageTemp`、`fdDwStorage`、`fdDwAttime` 於下載階段取消本輪;`fdDwCurrent` 於結束階段記 error、項目每輪重做;`fdResult` 逐項列 `failed`;`fdTagRemove` 僅刪除防抖啟用時使用(未啟用者無作用);`fdTaskCpActualSrc`、`fdTaskCpSrc` 於建構時 reject(R-FSE-06).
   - 掛載點型目錄連結指向同一上層資料夾內之他項者,wsemi 之判定不視為連結(wsemi `fsIsFolder` 之判定範圍).
   - 預設 `funDownload`(w-dwdata-ftp 1.1.55):遠端檔名不合名稱檢查者(含 Windows 建不出之字元)不下載,只記 `srLog.error`;有其他檔成功時該類檔不列入本輪結果之 `failed`,全部被拒時本輪取消(屬 w-dwdata-ftp 之設計).
 
+## 寫入目標之路徑、刪除時機與 opt 讀取(`WDwdataTweqmp`,2026-12-02)
+
+- **現況**:8 個資料夾鍵(皆為寫入、清空或刪除目標;本套件無只供讀取之本機路徑 opt)與 `timeToleranceRemove`(決定刪除時機,K3 例外)給了而無效即 reject 固定訊息(`invalid opt.<key>: must be a non-empty string`、`… must not contain a NUL character`、`invalid opt.timeToleranceRemove: must be a non-negative safe integer`,不回顯值),先於任何建夾、清空、下載與寫檔;`undefined`、`null` 為未給(用預設,`timeToleranceRemove` 為 0).`opt` 一律經 wsemi `getOptReader` 讀(只讀一般物件之自有屬性、每鍵一次),`opt` 給了而非一般物件即 reject `invalid opt: must be a readable object`;`srLog`、`useShowLog`、`funDownload`、`funGetCurrent`、`funAdd`、`funModify`、`funRemove` 之處置不變(非預期之輸入視為未給).本套件不自行建立資料夾(由 w-dwdata-ftp 1.1.63 於其全部檢測通過後建立),故使用預設下載函數而 `st.fdDownloadTemp` 無效時亦無任何建夾.判定用 wsemi 之 `getOptReader`、`chkPath`、`iseint`、`cint`(wsemi 1.9.93);行為改變載於 README〈Breaking changes〉.
+- **對應規則**:R-WT-01~05(含路徑類 opt 分類表).
+- **測試**:`test/unit-writeTarget.test.mjs`(行為:各鍵無效值、存取器、未給、非一般物件之 opt、`st.fdDownloadTemp`、有效與未給之 `timeToleranceRemove`、未列鍵之處置不變)、`test/unit-optReader.test.mjs`(接線)、`test/unit-passThrough.test.mjs`(與 w-dwdata-ftp 之接縫:以模組解析掛鉤〔`module.registerHooks`,只作用於以查詢字串區別之獨立模組實例〕換成記錄用替身 `test/lib/stubWDwdataFtp.mjs`,比對轉傳之 `(st, opt)`、拒絕時不呼叫、每鍵只讀一次).
+- **已知缺口(未修)**:`opt.debug` 不被本套件文件化,未列鍵(`srLog` 等)非預期之輸入不輸出警告(沿用既有處置,以 `rd.read` 取值).
+
 ## 最近一次驗證
 
+- 2026-12-02(寫入目標之路徑、刪除時機與 opt 讀取):基準版本 1.1.59(`package.json` 未改);依賴 w-dwdata-ftp 1.1.63、w-dwdata-builder 1.1.55、w-data-scheduler 1.0.86、w-ftp 1.0.92、wsemi 1.9.93;Node 24、Windows;全套 154 案:153 通過、1 略過(檔案符號連結案)、0 失敗(新增 44 案;連跑 5 次全同,新增三檔連跑 20 次皆 44／0);另於另一工作目錄之複本跑全套同為 153／1／0;單點變異 35 項:34 殺、1 項行為等價(`cint` 已將 `-0` 轉為 `0`,本套件之 `+ 0` 為冗餘保險);非 Windows 實機未跑(本輪無平台分支之改動);詳見該輪修正報告.
 - 2026-11-29(配合排程器建構期拋錯):基準版本 1.1.51(`package.json` 僅依賴升版);依賴 w-dwdata-ftp 1.1.55、w-dwdata-builder 1.1.49、w-data-scheduler 1.0.80、w-ftp 1.0.85、wsemi 1.9.86;Node 24、Windows;全套 110 案:109 通過、1 略過(檔案符號連結案)、0 失敗;非 Windows 實機未跑;詳見該輪修正報告.
 - 2026-11-29(判定改用 wsemi):基準版本 1.1.51(`package.json` 僅 wsemi 升版);依賴 wsemi 1.9.86、w-dwdata-ftp 1.1.54、w-data-scheduler 1.0.79、w-dwdata-builder 1.1.48、w-ftp 1.0.84;Node 24、Windows;全套 107 案:106 通過、1 略過(檔案符號連結案)、0 失敗;非 Windows 實機未跑(平台以參數與改寫 `process.platform` 注入);詳見該輪修正報告.
 - 2026-11-29:基準版本 1.1.49(`package.json` 未改);依賴 w-dwdata-ftp 1.1.51、w-data-scheduler 1.0.78、wsemi 1.9.84;Node 24、Windows;全套 94 案:93 通過、1 略過(檔案符號連結案)、0 失敗;非 Windows 實機未跑(冒號於非 Windows 之判定以參數注入測);詳見該日各輪修正報告.
