@@ -15,7 +15,7 @@
  * @returns {String} 回傳合成內容字串
  */
 let genEqContent = (opt = {}) => {
-    let time = opt.time || '2021-12-31 16:00:00'
+    let time = opt.time === undefined ? '2021-12-31 16:00:00' : opt.time //給空字串即產生無值之觀測時間行
     let duration = opt.duration || 50
     let counties = opt.counties || [{ name: '臺北市', n: 4 }, { name: '新北市', n: 2 }, { name: '連江縣', n: 3 }]
     let withPgv = opt.withPgv !== false

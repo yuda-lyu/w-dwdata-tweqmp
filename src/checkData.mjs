@@ -1,4 +1,5 @@
 import trim from 'lodash-es/trim.js'
+import getTwTime from './getTwTime.mjs'
 
 
 //名稱常數, 訊息格式為: invalid <名稱>: must be <種類描述>, 英文小寫開頭固定詞彙, 只帶位置(行號)不回顯內容
@@ -18,9 +19,6 @@ let msgSta = (n) => {
 //chRepl, U+FFFD取代字元, 以utf8解碼遇損毀或被截斷之位元組時產生(以碼位指定, 避免原始碼內出現不可見字元)
 let chRepl = String.fromCharCode(0xFFFD)
 
-//reTime, 觀測時間之值, 真實檔皆為此格式
-let reTime = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})$/
-
 //rv, 測站列內單一欄位之值, 去頭尾空白後至少1字元且不含逗號, 不限數值格式(真實檔內另有'---.---'與'-'等無數據占位字樣)
 let rv = '\\s*[^,\\s][^,]*'
 
@@ -29,16 +27,6 @@ let reSta = new RegExp(
     `^Staname=${rv},Stacode=${rv},Stalon=${rv},Stalat=${rv},震度${rv},PGA\\(V\\)=${rv},PGA\\(NS\\)=${rv},PGA\\(EW\\)=${rv}` +
     `(?:,PGV\\(V\\)=${rv},PGV\\(NS\\)=${rv},PGV\\(EW\\)=${rv})?$`
 )
-
-//msShift與msMax, parseData將UTC+0之觀測時間加8小時後以YYYYMMDDHHmmss為id, 加後須仍為4位數年份, 否則id無法為14位數字(dayjs回傳'Invalid Date')
-let msShift = 8 * 3600 * 1000
-let msMax = Date.UTC(9999, 11, 31, 23, 59, 59)
-
-//isDateTime, 是否為真實存在之日期時間, 且加8小時後仍可為14位數字之id
-let isDateTime = (y, mo, d, h, mi, s) => {
-    let t = new Date(Date.UTC(y, mo - 1, d, h, mi, s))
-    return t.getUTCFullYear() === y && t.getUTCMonth() === mo - 1 && t.getUTCDate() === d && t.getUTCHours() === h && t.getUTCMinutes() === mi && t.getUTCSeconds() === s && t.getTime() + msShift <= msMax
-}
 
 //isEndWithEol, 內容去除尾端空白(不含換行)後是否以換行結束, 自尾端逐字元檢查以避免正規式於長空白串之二次方回溯
 let isEndWithEol = (c) => {
@@ -57,7 +45,7 @@ let isEndWithEol = (c) => {
  *
  * 1.輸入須為字串，且不含NUL字元與取代字元U+FFFD(NUL填充與編碼損毀之徵象)
  *
- * 2.須恰有1行「觀測時間：」，其值須為真實存在之日期時間，格式YYYY-MM-DD HH:mm:ss(UTC+0，加8小時後須仍為4位數年份，以使parseData之id為14位數字)
+ * 2.須恰有1行「觀測時間：」，其值須為真實存在之日期時間，格式YYYY-MM-DD HH:mm:ss(UTC+0，年份0000~9999，加8小時後須仍為4位數年份，以使parseData之id為14位數字)；判定與執行主機之時區無關
  *
  * 3.每一Staname=起始行須為完整測站列：依序為Staname、Stacode、Stalon、Stalat、震度、PGA(V)、PGA(NS)、PGA(EW)共8欄，或其後再加PGV(V)、PGV(NS)、PGV(EW)共11欄，各欄值非空
  *
@@ -125,8 +113,7 @@ let checkData = (c) => {
     if (nTime !== 1) {
         return { ok: false, msg: msgTimeLine }
     }
-    let m = reTime.exec(timeStr)
-    if (m === null || !isDateTime(Number(m[1]), Number(m[2]), Number(m[3]), Number(m[4]), Number(m[5]), Number(m[6]))) {
+    if (getTwTime(timeStr) === null) {
         return { ok: false, msg: msgTime }
     }
 

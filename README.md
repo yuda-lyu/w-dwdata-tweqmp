@@ -128,6 +128,9 @@ Your own `funAdd` or `funModify` that calls `parseData` behaves the same way. If
 
 Limitation: a file truncated exactly at a line break after at least one station record has the same structure as a complete file with fewer stations, so it cannot be detected from the content. Verify the file size (or the station count the data source is expected to provide) in the download layer or in your application.
 
+#### Time fields of the parse result
+The observation time in the data file is UTC+0. `parseData` returns it as Taiwan time (a fixed offset of UTC+8, without historical daylight saving time), and the result does not depend on the time zone of the host. `id` and `timeTag` are `YYYYMMDDHHmmss`, `time` is `YYYY-MM-DDTHH:mm:ss+08:00`, and `timeRec` is `YYYY-MM-DD HH-mm:ss`. The observation time must be written as `YYYY-MM-DD HH:mm:ss` (a single space between the date and the time), be a real date and time of the years `0000` to `9999`, and still have a four-digit year after adding 8 hours.
+
 #### Result folders and item ids
 The default functions keep one folder `fdResult/<id>` per item. The default `funAdd` and `funModify` write the new result atomically (a temporary file renamed into place) and remove the other entries of that folder only after the write succeeds, so the existing result is kept when writing fails.
 
@@ -219,3 +222,10 @@ Applies to the release after 1.1.51 (`wsemi` 1.9.86 or later, `w-data-scheduler`
   - When a task record folder cannot be used (it cannot be created or used as a folder, or a folder is at the path of its record file), building `WDwdataTweqmp` fails (since `w-data-scheduler` 1.0.80): the returned promise rejects with `invalid fdTaskCpActualSrc: can not be created or used as a folder` or `invalid fdTaskCpSrc: can not be created or used as a folder`, and nothing is downloaded or processed.
   - When a task record cannot be read or written later, or does not hold a JSON object, the item is listed in `failed` (`failed to update task state`) and is processed again in the next round.
 - **Migration**: free the folder paths, handle the rejection of `WDwdataTweqmp`, and repair or remove a damaged record file (`fpHash.json`) in them.
+
+### Parsed times no longer depend on the time zone of the host
+Applies to the release after 1.1.63 (`wsemi` 1.9.97 or later).
+
+- **Before**: `parseData` read the UTC+0 observation time as local time of the host before adding 8 hours. The result was correct only on a host in UTC+8. On other hosts `time` carried the offset of the host (for example `+00:00`), which denotes a different instant, and around daylight saving time changes or skipped days of the host `id`, `timeTag`, `timeRec` and `time` were off by the size of the change (usually one hour) or by one day. On a host in `Asia/Taipei`, observation times in the periods of historical daylight saving time got the offset `+09:00`, and for observation times before 1896 `id`, `timeTag` and `timeRec` were 6 minutes later than `time` (local mean time). Observation times of the years `0000` to `0099` were rejected as invalid.
+- **After**: the results are the same on every host and `time` always ends with `+08:00`. For present-day observation times the results are the same as before on a host in `Asia/Taipei`. Observation times of the years `0000` to `0099` that are real dates are accepted.
+- **Migration**: results written earlier are not changed by upgrading. If they were produced on a host that is not in UTC+8, or are of historical observation times processed on a host in `Asia/Taipei`, check `id`, `timeTag`, `timeRec` and `time` and regenerate the affected ones.

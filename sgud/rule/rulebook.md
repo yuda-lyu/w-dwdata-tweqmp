@@ -9,7 +9,7 @@
 | 規則 | 內容 | 狀態 | 測試 |
 |---|---|---|---|
 | R-CHECK-01 | `checkData(c)` 不拋錯,回傳 `{ ok, msg }`;有效時 `msg` 為 `''`,無效時為固定詞彙(V19 格式 `invalid <名稱>: must …`,英文小寫,V20 不回顯內容,只帶位置如 `c.line[n]`) | 已做 | `test/unit-checkData.test.mjs` |
-| R-CHECK-02 | 有效內容須同時符合:①為字串且不含 NUL 與 U+FFFD;②恰 1 行「觀測時間：」,其值嚴格為 `YYYY-MM-DD HH:mm:ss` 且為真實存在之日期時間(不依賴 dayjs 之寬鬆解析;`parseData` 將 UTC+0 之觀測時間加 8 小時,加後須仍為 4 位數年份,使 id 為 14 位數字);③每一以 `Staname=` 起始之測站列(逐行 trim 後,依 `parseData` 同序分類:觀測時間行、觀測長度行、縣市行〔結尾 `>>`〕、測站列)須為 8 欄(Staname、Stacode、Stalon、Stalat、震度、PGA(V)、PGA(NS)、PGA(EW))或 11 欄(另加 PGV 三向),鍵名與順序固定,各欄值非空,不限數值格式;④至少 1 筆測站列;⑤內容去除尾端空格、tab、CR 後以換行結束 | 已做 | 同上 |
+| R-CHECK-02 | 有效內容須同時符合:①為字串且不含 NUL 與 U+FFFD;②恰 1 行「觀測時間：」,其值嚴格為 `YYYY-MM-DD HH:mm:ss`(以空白分隔)且為真實存在之日期時間(年份 0000~9999,格里曆;依 R-TIME-02 判定),加 8 小時後須仍為 4 位數年份,使 id 為 14 位數字;③每一以 `Staname=` 起始之測站列(逐行 trim 後,依 `parseData` 同序分類:觀測時間行、觀測長度行、縣市行〔結尾 `>>`〕、測站列)須為 8 欄(Staname、Stacode、Stalon、Stalat、震度、PGA(V)、PGA(NS)、PGA(EW))或 11 欄(另加 PGV 三向),鍵名與順序固定,各欄值非空,不限數值格式;④至少 1 筆測站列;⑤內容去除尾端空格、tab、CR 後以換行結束 | 已做 | 同上 |
 | R-CHECK-03 | 判準只取使用端提供之真實檔語料(3693 檔,Gitea #213)之共同結構;**不**檢查測站數、縣市、末站、表頭文字、觀測長度(氣象署設定面之值,日後變更會誤拒完整檔);**不**提供放寬或保留舊行為之 opt | 已做 | `test/unit-checkData.test.mjs`(各軸逐項) |
 | R-CHECK-04 | 內容層之已知界線:截於換行之後且已含至少 1 筆測站列者與完整檔結構相同,無法偵測(約 0.63% 之隨機截斷位置),須於下載層以遠端檔案大小核對,或由使用端以氣象署設定面之知識判定;此界線以測試明載,不以放寬判準掩蓋 | 已做(界線明載) | `test/unit-checkData.test.mjs` 之全位置掃描、`test/unit-parseData.test.mjs` |
 | R-CHECK-05 | 對長空白串、長逗號串、長無逗號串之畸形內容不得有二次方回溯(尾端換行以逐字元自尾端檢查,測站列正規式各欄以互斥字元類界定) | 已做 | `test/unit-checkData.test.mjs` 之超長內容案 |
@@ -21,7 +21,16 @@
 | 規則 | 內容 | 狀態 | 測試 |
 |---|---|---|---|
 | R-PARSE-01 | `parseData(c)` 於解析前先 `checkData(c)`,無效即同步 `throw new Error(r.msg)`(先於任何解析),與 `checkData` 之判定與訊息一致;不回傳 `id` 為 `'Invalid Date'`、錯誤時間或缺站之物件 | 已做 | `test/unit-parseData.test.mjs`、`test/unit-checkData.test.mjs`(判定一致案) |
-| R-PARSE-02 | 完整內容之輸出與舊版逐位相同(含 8 欄、CRLF、無數據占位字樣之內容);`timeRec` 之格式字串(`'YYYY-MM-DD HH-mm:ss'`)本規則範圍內**不改** | 已做 | `test/unit-parseData.test.mjs` |
+| R-PARSE-02 | 完整內容之輸出與舊版逐位相同(含 8 欄、CRLF、無數據占位字樣之內容;時間欄位另依 R-TIME-01——近代年份之觀測時間與舊版在 `Asia/Taipei` 主機之輸出相同);`timeRec` 之格式(`'YYYY-MM-DD HH-mm:ss'`,時與分之間為連字號)本規則範圍內**不改** | 已做 | `test/unit-parseData.test.mjs` |
+
+## R-TIME 觀測時間之轉換(`src/getTwTime.mjs`;使用者 2026-12-03 裁示:日期處理優先用 wsemi)
+
+| 規則 | 內容 | 狀態 | 測試 |
+|---|---|---|---|
+| R-TIME-01 | 檔內觀測時間為 UTC+0;解析結果一律為台灣時間(固定 UTC+8,不採歷史夏令時間),不經執行主機之本機時間與時區:`id` 與 `timeTag` 為 `YYYYMMDDHHmmss`,`time` 為 `YYYY-MM-DDTHH:mm:ss+08:00`,`timeRec` 為 `YYYY-MM-DD HH-mm:ss`.轉換只實作於 `getTwTime`,`checkData` 與 `parseData` 共用(兩者判定一致) | 已做 | `test/unit-timeZone.test.mjs`(子行程以 `TZ` 指定 9 個主機時區:夏令時間空窗與重複時刻、整日跳過之日、歷史夏令時間、半小時時差、跨日跨月跨年、閏年、年份 0000 與 9999)、`test/unit-parseData.test.mjs` |
+| R-TIME-02 | 日期時間是否真實存在以 wsemi `istime` 判定、跨日以 wsemi `addDay` 進位(1.9.97 起),本套件不自寫曆法運算;`src` 不直接 `import dayjs`、`package.json` 不宣告 dayjs(dspec〈自有套件之共用依賴宣告〉二).wsemi 無時區位移換算之函數,固定位移之小時進位(加 8、逾 24 減 24)寫於 `getTwTime` | 已做 | 同上、`test/unit-checkData.test.mjs`(年份 0000~0099 案、加 8 小時後超出 4 位數年份案) |
+
+盤點:`git grep -nE "dayjs|new Date|Date\.|getTimezoneOffset|getTwTime" -- src`(只應有 `getTwTime` 之定義與 `checkData`、`parseData` 之呼叫).
 
 ## R-DEF 預設 funAdd／funModify(`src/WDwdataTweqmp.mjs`)
 

@@ -16,19 +16,14 @@ describe('parseData', function() {
     it('觀測時間為UTC+0須加8小時, 並以戳記時間timeTag為id', async () => {
         let eq = parseData(c0)
 
-        //time尾端時區位移由執行環境時區決定, 故僅比對時間本體與位移格式
-        let r = {
-            ..._.omit(eq, ['data', 'time']),
-            time: eq.time.replace(/[+-]\d{2}:\d{2}$/, ''),
-            timeOffsetFormat: /[+-]\d{2}:\d{2}$/.test(eq.time),
-        }
+        //time為台灣時間, 位移固定+08:00, 與執行環境時區無關(各主機時區之案見unit-timeZone)
+        let r = _.omit(eq, ['data'])
         let rr = {
             id: '20220101000000',
-            time: '2022-01-01T00:00:00', //觀測時間2021-12-31 16:00:00加8小時
+            time: '2022-01-01T00:00:00+08:00', //觀測時間2021-12-31 16:00:00加8小時
             timeRec: '2022-01-01 00-00:00',
             timeTag: '20220101000000',
             duration: '50',
-            timeOffsetFormat: true,
         }
         assert.strict.deepEqual(r, rr)
     })

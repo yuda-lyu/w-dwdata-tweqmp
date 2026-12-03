@@ -29,7 +29,7 @@
 <nav >
     
     
-    <h2><a href="index.html">Home</a></h2><h3>Global</h3><ul><li><a href="global.html#WDwdataTweqmp">WDwdataTweqmp</a></li><li><a href="global.html#checkData">checkData</a></li><li><a href="global.html#parseData">parseData</a></li></ul>
+    <h2><a href="index.html">Home</a></h2><h3>Global</h3><ul><li><a href="global.html#WDwdataTweqmp">WDwdataTweqmp</a></li><li><a href="global.html#checkData">checkData</a></li><li><a href="global.html#getTwTime">getTwTime</a></li><li><a href="global.html#parseData">parseData</a></li></ul>
     
 </nav>
 
@@ -1317,7 +1317,7 @@ opt給了而非一般物件(陣列、函數、字串、類別實例、已撤銷�
     <dd class="tag-description"><ul class="dummy"><li><p>檢測台灣氣象署地震PGA數據檔(*-townshipInt-All.txt)內容是否完整可解析，不拋錯</p>
 <p>判準取自使用端提供之真實檔語料(3693檔)之共同結構，供使用端於接收檔案時先行驗證，亦為parseData之前置檢測，兩者判定一致：</p>
 <p>1.輸入須為字串，且不含NUL字元與取代字元U+FFFD(NUL填充與編碼損毀之徵象)</p>
-<p>2.須恰有1行「觀測時間：」，其值須為真實存在之日期時間，格式YYYY-MM-DD HH:mm:ss(UTC+0，加8小時後須仍為4位數年份，以使parseData之id為14位數字)</p>
+<p>2.須恰有1行「觀測時間：」，其值須為真實存在之日期時間，格式YYYY-MM-DD HH:mm:ss(UTC+0，年份0000~9999，加8小時後須仍為4位數年份，以使parseData之id為14位數字)；判定與執行主機之時區無關</p>
 <p>3.每一Staname=起始行須為完整測站列：依序為Staname、Stacode、Stalon、Stalat、震度、PGA(V)、PGA(NS)、PGA(EW)共8欄，或其後再加PGV(V)、PGV(NS)、PGV(EW)共11欄，各欄值非空</p>
 <p>4.至少須有1筆測站列</p>
 <p>5.內容須以換行結束(真實檔3693檔皆是)，用以偵測傳輸中斷所致之尾端截斷</p>
@@ -1329,7 +1329,7 @@ opt給了而非一般物件(陣列、函數、字串、類別實例、已撤銷�
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="checkData.mjs.html">checkData.mjs</a>, <a href="checkData.mjs.html#line83">line 83</a>
+        <a href="checkData.mjs.html">checkData.mjs</a>, <a href="checkData.mjs.html#line71">line 71</a>
     </li></ul></dd>
     
 
@@ -1476,6 +1476,168 @@ opt給了而非一般物件(陣列、函數、字串、類別實例、已撤銷�
 
     
 
+    <h4 class="name" id="getTwTime"><span class="type-signature"></span>getTwTime<span class="signature">(v)</span><span class="type-signature"> &rarr; {Object|null}</span></h4>
+
+    
+
+
+
+
+<dl class="details">
+    
+    <dt class="tag-description">Description:</dt>
+    <dd class="tag-description"><ul class="dummy"><li><p>地震觀測時間(UTC+0)字串轉台灣時間(UTC+8)之日期與時分秒，供checkData與parseData共用，使兩者判定一致(本套件內部使用)</p>
+<p>不經本機時間與本機時區：日期時間是否真實存在以wsemi之istime判定(年份0000~9999)，跨日以wsemi之addDay進位</p></li></ul></dd>
+    
+
+    
+    <dt class="tag-source">Source:</dt>
+    <dd class="tag-source"><ul class="dummy"><li>
+        <a href="getTwTime.mjs.html">getTwTime.mjs</a>, <a href="getTwTime.mjs.html#line20">line 20</a>
+    </li></ul></dd>
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+</dl>
+
+
+
+
+
+
+
+
+
+
+
+
+
+    <h5 class="h5-parameters">Parameters:</h5>
+    
+
+<table class="params">
+    <thead>
+    <tr>
+        
+        <th>Name</th>
+        
+
+        <th>Type</th>
+
+        
+
+        
+
+        <th class="last">Description</th>
+    </tr>
+    </thead>
+
+    <tbody>
+    
+
+        <tr>
+            
+                <td class="name"><code>v</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">String</span>
+
+
+
+            
+            </td>
+
+            
+
+            
+
+            <td class="description last"><p>輸入觀測時間字串，格式'YYYY-MM-DD HH:mm:ss'</p></td>
+        </tr>
+
+    
+    </tbody>
+</table>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<h5 class="h5-returns">Returns:</h5>
+
+        
+<div class="param-desc">
+    <p>回傳{ day, hh, mi, ss }，day為'YYYY-MM-DD'；格式不符、非真實存在之日期時間、或加8小時後超出9999年時回傳null</p>
+</div>
+
+
+
+<dl class="param-type">
+    <dt>
+        Type
+    </dt>
+    <dd>
+        
+<span class="param-type">Object</span>
+|
+
+<span class="param-type">null</span>
+
+
+
+    </dd>
+</dl>
+
+    
+
+
+
+        
+            
+
+    
+
     <h4 class="name" id="parseData"><span class="type-signature"></span>parseData<span class="signature">(c)</span><span class="type-signature"> &rarr; {Object}</span></h4>
 
     
@@ -1489,13 +1651,14 @@ opt給了而非一般物件(陣列、函數、字串、類別實例、已撤銷�
     <dd class="tag-description"><ul class="dummy"><li><p>解析台灣氣象署地震PGA數據檔(*-townshipInt-All.txt)內容</p>
 <p>內容不完整或非預期(非字串、無有效觀測時間、含NUL、測站列不完整、無測站列、非以換行結束)時同步拋錯，
 不回傳id為'Invalid Date'之物件，錯誤訊息為固定詞彙(格式見checkData)，不含內容；
-呼叫端以eq.id為檔名寫檔時，須以try-catch略過拋錯之檔案，或先以checkData檢測</p></li></ul></dd>
+呼叫端以eq.id為檔名寫檔時，須以try-catch略過拋錯之檔案，或先以checkData檢測</p>
+<p>檔內觀測時間為UTC+0，回傳之時間皆為台灣時間(固定UTC+8)，與執行主機之時區無關</p></li></ul></dd>
     
 
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="parseData.mjs.html">parseData.mjs</a>, <a href="parseData.mjs.html#line24">line 24</a>
+        <a href="parseData.mjs.html">parseData.mjs</a>, <a href="parseData.mjs.html#line26">line 26</a>
     </li></ul></dd>
     
 
@@ -1610,7 +1773,7 @@ opt給了而非一般物件(陣列、函數、字串、類別實例、已撤銷�
 
         
 <div class="param-desc">
-    <p>回傳地震物件，內含id、time、timeRec、timeTag、duration與data(測站數據陣列)</p>
+    <p>回傳地震物件，內含id與timeTag(台灣時間戳記'YYYYMMDDHHmmss')、time(台灣時間'YYYY-MM-DDTHH:mm:ss+08:00')、timeRec(台灣時間'YYYY-MM-DD HH-mm:ss')、duration與data(測站數據陣列)</p>
 </div>
 
 
@@ -1652,7 +1815,7 @@ opt給了而非一般物件(陣列、函數、字串、類別實例、已撤銷�
 <br class="clear">
 
 <footer>
-    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Thu Dec 03 2026 15:47:32 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Thu Dec 03 2026 23:49:58 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
 </footer>
 
 <script>prettyPrint();</script>

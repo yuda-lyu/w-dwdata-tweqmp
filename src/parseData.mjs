@@ -7,8 +7,8 @@ import isestr from 'wsemi/src/isestr.mjs'
 import cdbl from 'wsemi/src/cdbl.mjs'
 import strleft from 'wsemi/src/strleft.mjs'
 import strright from 'wsemi/src/strright.mjs'
-import ot from 'dayjs'
 import checkData from './checkData.mjs'
+import getTwTime from './getTwTime.mjs'
 
 
 /**
@@ -18,8 +18,10 @@ import checkData from './checkData.mjs'
  * 不回傳id為'Invalid Date'之物件，錯誤訊息為固定詞彙(格式見checkData)，不含內容；
  * 呼叫端以eq.id為檔名寫檔時，須以try-catch略過拋錯之檔案，或先以checkData檢測
  *
+ * 檔內觀測時間為UTC+0，回傳之時間皆為台灣時間(固定UTC+8)，與執行主機之時區無關
+ *
  * @param {String} c 輸入氣象署地震PGA數據檔之文字內容字串，種類為字串(必給)，無效時拋錯
- * @returns {Object} 回傳地震物件，內含id、time、timeRec、timeTag、duration與data(測站數據陣列)
+ * @returns {Object} 回傳地震物件，內含id與timeTag(台灣時間戳記'YYYYMMDDHHmmss')、time(台灣時間'YYYY-MM-DDTHH:mm:ss+08:00')、timeRec(台灣時間'YYYY-MM-DD HH-mm:ss')、duration與data(測站數據陣列)
  */
 let parseData = (c) => {
     //content:
@@ -57,7 +59,7 @@ let parseData = (c) => {
         }
     }
 
-    let eqTime = ''
+    let tw = null
     let eqDuration = ''
     let county = ''
     let rs = []
@@ -68,9 +70,7 @@ let parseData = (c) => {
             t = v.replace('觀測時間：', '')
             t = trim(t)
             // console.log('t',t)
-            t = ot(t, 'YYYY-MM-DD HH:mm:ss').add(8, 'hour').format('YYYY-MM-DDTHH:mm:ssZ') //地震時間為utc+0, 得+8hr
-            eqTime = t
-            // console.log('eqTime',eqTime)
+            tw = getTwTime(t) //地震時間為utc+0, 得+8hr轉台灣時間; 取值方式同checkData, 其已判有效故不為null
             return true //跳出換下一個
         }
         else if (v.indexOf('觀測長度(秒)：') >= 0) {
@@ -204,18 +204,20 @@ let parseData = (c) => {
 
     })
 
-    let t = ot(eqTime)
+    //time, 台灣時間固定為UTC+8, 位移寫死不取自主機時區
+    let eqTime = `${tw.day}T${tw.hh}:${tw.mi}:${tw.ss}+08:00`
 
-    let timeTag = t.format('YYYYMMDDHHmmss')
+    let timeTag = `${tw.day.replace(/-/g, '')}${tw.hh}${tw.mi}${tw.ss}`
 
-    let timeRec = t.format('YYYY-MM-DD HH-mm:ss')
+    //timeRec, 時與分之間為連字號係沿用既有格式
+    let timeRec = `${tw.day} ${tw.hh}-${tw.mi}:${tw.ss}`
 
     //eq
     let eq = {
         id: timeTag, //無地震id, 改使用地震戳記時間
         // tag, //地震戳記
         // number, //當年地震編號
-        time: eqTime, //地震UTC時間
+        time: eqTime, //地震時間(台灣時間, 含時區+08:00)
         timeRec, //地震顯示時間
         timeTag, //地震戳記時間
         // ml, //芮式規模
