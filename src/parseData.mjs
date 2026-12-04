@@ -59,7 +59,7 @@ let parseData = (c) => {
         }
     }
 
-    let tw = null
+    let tw = ''
     let eqDuration = ''
     let county = ''
     let rs = []
@@ -70,7 +70,7 @@ let parseData = (c) => {
             t = v.replace('觀測時間：', '')
             t = trim(t)
             // console.log('t',t)
-            tw = getTwTime(t) //地震時間為utc+0, 得+8hr轉台灣時間; 取值方式同checkData, 其已判有效故不為null
+            tw = getTwTime(t) //地震時間為utc+0, 轉台灣時間(+08:00); 取值方式同checkData, 其已判有效故不為''
             return true //跳出換下一個
         }
         else if (v.indexOf('觀測長度(秒)：') >= 0) {
@@ -204,13 +204,17 @@ let parseData = (c) => {
 
     })
 
-    //time, 台灣時間固定為UTC+8, 位移寫死不取自主機時區
-    let eqTime = `${tw.day}T${tw.hh}:${tw.mi}:${tw.ss}+08:00`
+    //time, 台灣時間固定為UTC+8, 取自getTwTime之'YYYY-MM-DDTHH:mm:ss+08:00', 不取自主機時區
+    let eqTime = tw
 
-    let timeTag = `${tw.day.replace(/-/g, '')}${tw.hh}${tw.mi}${tw.ss}`
+    //day, hms, 台灣時間之日期'YYYY-MM-DD'與時分秒'HH:mm:ss'
+    let day = tw.slice(0, 10)
+    let hms = tw.slice(11, 19)
+
+    let timeTag = `${day}${hms}`.replace(/[-:]/g, '')
 
     //timeRec, 時與分之間為連字號係沿用既有格式
-    let timeRec = `${tw.day} ${tw.hh}-${tw.mi}:${tw.ss}`
+    let timeRec = `${day} ${hms.replace(':', '-')}`
 
     //eq
     let eq = {

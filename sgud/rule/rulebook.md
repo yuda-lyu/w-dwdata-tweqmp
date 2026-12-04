@@ -28,9 +28,9 @@
 | 規則 | 內容 | 狀態 | 測試 |
 |---|---|---|---|
 | R-TIME-01 | 檔內觀測時間為 UTC+0;解析結果一律為台灣時間(固定 UTC+8,不採歷史夏令時間),不經執行主機之本機時間與時區:`id` 與 `timeTag` 為 `YYYYMMDDHHmmss`,`time` 為 `YYYY-MM-DDTHH:mm:ss+08:00`,`timeRec` 為 `YYYY-MM-DD HH-mm:ss`.轉換只實作於 `getTwTime`,`checkData` 與 `parseData` 共用(兩者判定一致) | 已做 | `test/unit-timeZone.test.mjs`(子行程以 `TZ` 指定 9 個主機時區:夏令時間空窗與重複時刻、整日跳過之日、歷史夏令時間、半小時時差、跨日跨月跨年、閏年、年份 0000 與 9999)、`test/unit-parseData.test.mjs` |
-| R-TIME-02 | 日期時間是否真實存在以 wsemi `istime` 判定、跨日以 wsemi `addDay` 進位(1.9.97 起),本套件不自寫曆法運算;`src` 不直接 `import dayjs`、`package.json` 不宣告 dayjs(dspec〈自有套件之共用依賴宣告〉二).wsemi 無時區位移換算之函數,固定位移之小時進位(加 8、逾 24 減 24)寫於 `getTwTime` | 已做 | 同上、`test/unit-checkData.test.mjs`(年份 0000~0099 案、加 8 小時後超出 4 位數年份案) |
+| R-TIME-02 | UTC+0 轉台灣時間交 wsemi `timeTZ2offset(t, '+08:00')`(1.9.98 起;`t` 為觀測時間之空白換為 `T` 後接 `Z`):日期時間是否真實存在(年份 0000~9999)、跨日進位與超出 9999 年回 `''` 皆由其處理,本套件不自寫時分進位或曆法運算.`timeTZ2offset` 另收毫秒與 `T` 分隔,故 `getTwTime` 先以格式檢查限定 `YYYY-MM-DD HH:mm:ss`.`getTwTime` 回傳 `YYYY-MM-DDTHH:mm:ss+08:00` 或 `''`,`parseData` 之 `time` 即其回傳值,`id`、`timeTag`、`timeRec` 自其切出;台灣位移字面值只出現於 `getTwTime`.`src` 不直接 `import dayjs`、`package.json` 不宣告 dayjs(dspec〈自有套件之共用依賴宣告〉二) | 已做 | 同上、`test/unit-checkData.test.mjs`(年份 0000~0099 案、加 8 小時後超出 4 位數年份案)、`test/unit-timeZone.test.mjs`〈時區換算之接線〉 |
 
-盤點:`git grep -nE "dayjs|new Date|Date\.|getTimezoneOffset|getTwTime" -- src`(只應有 `getTwTime` 之定義與 `checkData`、`parseData` 之呼叫).
+盤點:`git grep -nE "dayjs|new Date|Date\.|getTimezoneOffset|getTwTime|timeTZ2offset" -- src`(只應有 `getTwTime` 之定義、其內之 `timeTZ2offset`,與 `checkData`、`parseData` 之呼叫).
 
 ## R-DEF 預設 funAdd／funModify(`src/WDwdataTweqmp.mjs`)
 

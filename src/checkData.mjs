@@ -113,7 +113,7 @@ let checkData = (c) => {
     if (nTime !== 1) {
         return { ok: false, msg: msgTimeLine }
     }
-    if (getTwTime(timeStr) === null) {
+    if (getTwTime(timeStr) === '') {
         return { ok: false, msg: msgTime }
     }
 

@@ -12,11 +12,11 @@
   - 測站列之欄值只要求非空、不含逗號;欄值含 `=`(如 `Stalat==`)時 `checkData` 判有效,而 `parseData` 之 `pv` 以 `=` 切割後取第 2 段(得空值或截斷值).傳輸截斷不會產生此形;不收嚴之理由:無法對真實檔語料全量驗證不誤殺,誤拒完整檔之代價(該檔被略過)高於此形之風險.
 - **未改(待裁示)**:`timeRec` 之格式字串 `'YYYY-MM-DD HH-mm:ss'`(時與分之間為連字號)疑為筆誤,主控裁定本輪不改.
 
-## 觀測時間之轉換(2026-12-03)
+## 觀測時間之轉換(2026-12-03;2026-12-04 改用 wsemi `timeTZ2offset`)
 
-- **現況**:觀測時間(UTC+0)轉台灣時間(固定 UTC+8)由 `src/getTwTime.mjs` 單一實作(`checkData`、`parseData` 共用),不經主機時區:`time` 恆為 `…+08:00`,`id`、`timeTag`、`timeRec` 為台灣時間.日期判定與跨日用 wsemi `istime`、`addDay`(1.9.97);`src` 不直接 `import dayjs`.年份 0000~0099 之真實日期有效.行為改變載於 README〈Breaking changes〉.
+- **現況**:觀測時間(UTC+0)轉台灣時間(固定 UTC+8)由 `src/getTwTime.mjs` 單一實作(`checkData`、`parseData` 共用),不經主機時區:`time` 恆為 `…+08:00`,`id`、`timeTag`、`timeRec` 為台灣時間.格式限 `YYYY-MM-DD HH:mm:ss`,日期時間之存在性與位移換算交 wsemi `timeTZ2offset`(1.9.98);`src` 不直接 `import dayjs`,套件無自寫之時區或曆法運算.年份 0000~0099 之真實日期有效.行為改變(2026-12-03)載於 README〈Breaking changes〉;2026-12-04 之改寫不改公開行為.
 - **對應規則**:R-TIME-01~02、R-CHECK-02、R-PARSE-02.
-- **測試**:`test/unit-timeZone.test.mjs`(子行程執行器 `test/lib/runInTz.mjs`)、`test/unit-parseData.test.mjs`、`test/unit-checkData.test.mjs`.
+- **測試**:`test/unit-timeZone.test.mjs`(子行程執行器 `test/lib/runInTz.mjs`;含接線守門案)、`test/unit-parseData.test.mjs`、`test/unit-checkData.test.mjs`.
 - **本套件無 e2e 測試**;改動範圍之測試選取即上列單元測試加全套(約 15 秒).
 - **已知缺口(未修,改前即同)**:觀測時間行以「該行含 `觀測時間：`」辨識、移除第 1 個標籤後取值,故標籤出現在值之中間或尾端時仍判有效;測站列欄值內含同一字樣時該列被計為觀測時間行(判「須恰有 1 行」而拒絕).收嚴須先以真實檔語料核對.
 
@@ -45,6 +45,7 @@
 
 ## 最近一次驗證
 
+- 2026-12-04(時區換算改用 `timeTZ2offset`):基準版本 1.1.64(`package.json` 僅 wsemi 升版);依賴 wsemi 1.9.98、w-dwdata-ftp 1.1.66;Node 24、Windows;全套 171 案:170 通過、1 略過(檔案符號連結案)、0 失敗(改前 169 案:168／1／0;新增接線案 2);舊版(wsemi 1.9.97+改前 `src`)對新版於 5 個主機時區,轉換 614921 筆輸入與 24007 份完整內容之 `checkData`／`parseData` 輸出 0 處不同;單點變異 18 項全殺(其中 5 項只有接線案能抓);發布包(另於副本建 dist)裝於乾淨資料夾,4 個主機時區匯出與全流程通過;非 Windows 實機與瀏覽器未跑(本套件為 Node 端下載工具);詳見該輪修正報告.
 - 2026-12-03(日期處理改用 wsemi):基準版本 1.1.63(`package.json` 僅 wsemi 升版);依賴 wsemi 1.9.97、w-dwdata-ftp 1.1.66;Node 24、Windows;全套 169 案:168 通過、1 略過(檔案符號連結案)、0 失敗(改前 154 案:153／1／0;新增 15 案;全套連跑 5 次全同,受影響三檔連跑 20 次皆 59／0;另一工作目錄之複本同為 168／1／0);單點變異 17 項全殺;舊版(`Asia/Taipei`)對新版(5 個主機時區)72608 筆完整輸出 0 處不同、30000 筆判定 0 處不同(年份 0100~9999);非 Windows 實機未跑;詳見該輪修正報告.
 - 2026-12-02(寫入目標之路徑、刪除時機與 opt 讀取):基準版本 1.1.59(`package.json` 未改);依賴 w-dwdata-ftp 1.1.63、w-dwdata-builder 1.1.55、w-data-scheduler 1.0.86、w-ftp 1.0.92、wsemi 1.9.93;Node 24、Windows;全套 154 案:153 通過、1 略過(檔案符號連結案)、0 失敗(新增 44 案;連跑 5 次全同,新增三檔連跑 20 次皆 44／0);另於另一工作目錄之複本跑全套同為 153／1／0;單點變異 35 項:34 殺、1 項行為等價(`cint` 已將 `-0` 轉為 `0`,本套件之 `+ 0` 為冗餘保險);非 Windows 實機未跑(本輪無平台分支之改動);詳見該輪修正報告.
 - 2026-11-29(配合排程器建構期拋錯):基準版本 1.1.51(`package.json` 僅依賴升版);依賴 w-dwdata-ftp 1.1.55、w-dwdata-builder 1.1.49、w-data-scheduler 1.0.80、w-ftp 1.0.85、wsemi 1.9.86;Node 24、Windows;全套 110 案:109 通過、1 略過(檔案符號連結案)、0 失敗;非 Windows 實機未跑;詳見該輪修正報告.

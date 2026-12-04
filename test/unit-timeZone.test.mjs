@@ -1,3 +1,4 @@
+import fs from 'fs'
 import assert from 'assert'
 import _ from 'lodash-es'
 import { spawnSync } from 'child_process'
@@ -46,6 +47,12 @@ describe('parseData: 主機時區不影響結果', function() {
         ['0099-12-31 16:00:00', '0100-01-01 00:00:00'],
         ['0999-12-31 16:00:00', '1000-01-01 00:00:00'],
         ['9999-12-31 15:59:59', '9999-12-31 23:59:59'], //加8小時後仍為4位數年份之上限
+        ['2021-01-31 16:00:00', '2021-02-01 00:00:00'], //31日之月末跨月
+        ['1900-02-28 16:00:00', '1900-03-01 00:00:00'], //不能被400整除之世紀年為平年
+        ['0000-12-31 16:00:00', '0001-01-01 00:00:00'], //年0000跨年
+        ['9998-12-31 16:00:00', '9999-01-01 00:00:00'], //跨年進入最末年
+        ['0000-01-01 00:00:00', '0000-01-01 08:00:00'], //可收之最早時刻
+        ['0000-02-29 16:00:00', '0000-03-01 00:00:00'], //年0000之閏日跨月
     ]
 
     //bads, 無效之觀測時間, 於任一主機時區皆須以固定詞彙拒絕
@@ -61,6 +68,17 @@ describe('parseData: 主機時區不影響結果', function() {
         '2021-12-31\t16:00:00', //分隔須為1個半形空格
         '2021-12-31  16:00:00',
         '', //標籤之後無值
+        '2021-12-31 16:00:00.123', //不收毫秒(wsemi之timeTZ2offset另收毫秒時間, 須由本套件之格式檢查擋下)
+        '2021-12-31 16:00:00Z', //觀測時間不帶時區
+        '2021-12-31 16:00:00+08:00',
+        '2021-12-31 16:00', //缺秒
+        '2021-04-31 00:00:00', //4月無31日
+        '2021-12-00 00:00:00',
+        '2021-00-10 00:00:00',
+        '1900-02-29 00:00:00', //不能被400整除之世紀年無2/29
+        '9999-12-31 23:59:59', //加8小時後年份為5位數
+        '2021-12-31 16:00:00-08:00',
+        '2021-1-1 00:00:00', //月日須補零
     ]
 
     let msgTime = 'invalid c.observationTime: must be a date time string YYYY-MM-DD HH:mm:ss'
@@ -121,6 +139,73 @@ describe('parseData: 主機時區不影響結果', function() {
             let rr = bads.map(() => ({ ok: false, msg: msgTime, err: msgTime }))
             assert.strict.deepEqual(r.rows, rr)
         })
+    })
+
+})
+
+
+//時區換算之接線(規則R-TIME-02): UTC+0轉台灣時間交wsemi之timeTZ2offset, 本套件不自寫時分進位或曆法運算;
+//行為以上列各案驗證(舊寫法之行為相同), 本段釘住接線
+describe('時區換算之接線', function() {
+
+    //strip, 去除同行之區塊註解、整行註解(以//或*或/*起首之行)與空白之後之行尾註解; 各檢查皆對去除註解後之程式碼
+    //已知盲點(漏掃): 以*起首之續行乘式、行內字串含' //'者之其後內容; 其餘未去除之註解只會多報
+    let strip = (s) => s.split(/\r?\n/) //src為CRLF, 行尾之\r須一併切除, 否則行尾註解去不掉
+        .map((l) => l.replace(/\/\*.*?\*\//g, ' '))
+        .filter((l) => !/^\s*(\/\/|\/\*|\*)/.test(l))
+        .map((l) => l.replace(/\s\/\/.*$/, ''))
+        .join('\n')
+
+    //reOwn, 自寫時區換算或曆法運算之識別字: 內建Date與Intl、UTC欄位運算、dayjs、本機時區位移、舊寫法之加日與判定
+    let reOwn = /\bDate\b|\bIntl\b|\b[gs]etUTC\w+|\bgetTimezoneOffset\b|dayjs|\baddDay\b|\bistime\b/
+
+    it('掃描器之盲點自測: 抓得到各種自寫寫法, 不誤抓註解與一般識別字', function() {
+        let positives = [
+            'let d = new Date(v)',
+            'let s = Date()',
+            'globalThis[\'Date\']',
+            'new Intl.DateTimeFormat(\'en-US\')',
+            '/* 說明 */ let d = new Date(v)',
+            'Date.UTC(2021, 0, 1)',
+            'd.setUTCHours(8)',
+            'd.getUTCDate()',
+            'd.getTimezoneOffset()',
+            'import dayjs from \'dayjs\'',
+            'import addDay from \'wsemi/src/addDay.mjs\'',
+            'if (!istime(t)) {',
+        ]
+        for (let s of positives) {
+            assert.ok(reOwn.test(strip(s)), `掃描器須抓到: ${s}`)
+        }
+        let negatives = ['//new Date(v) dayjs', ' * addDay', 'let a = 1 //以addDay進位', 'let a = 1 //以addDay進位\r\nlet b = 2 //dayjs\r\n', 'let a = 1 /* dayjs */', 'let isDate = parseData(c)', 'import timeTZ2offset from \'wsemi/src/timeTZ2offset.mjs\'']
+        for (let s of negatives) {
+            assert.ok(!reOwn.test(strip(s)), `掃描器不得誤抓: ${s}`)
+        }
+        //CRLF原始碼之各類註解內之位移與呼叫字樣不得計入下一案之站點數
+        let commented = ' * \'+08:00\'\r\nlet a = 1 //timeTZ2offset(v, \'+08:00\')\r\n/* +08:00 */\r\n//timeTZ2offset(\r\n'
+        assert.strict.deepEqual(strip(commented).match(/\+08:00|timeTZ2offset\(/g), null)
+    })
+
+    it('src不自寫時區換算: 僅getTwTime以wsemi之timeTZ2offset換算為+08:00, 台灣位移字面值只出現於該處', function() {
+        let files = fs.readdirSync('./src').filter((f) => f.endsWith('.mjs')).sort()
+        assert.ok(files.length >= 3, `掃描檔數須不少於3(實際${files.length})`)
+        let own = []
+        let offs = []
+        let calls = []
+        for (let f of files) {
+            let code = strip(fs.readFileSync(`./src/${f}`, 'utf8'))
+            if (reOwn.test(code)) {
+                own.push(`${f}: ${code.match(reOwn)[0]}`)
+            }
+            _.times((code.match(/\+08:00/g) || []).length, () => offs.push(f))
+            _.times((code.match(/\btimeTZ2offset\(/g) || []).length, () => calls.push(f))
+        }
+        assert.strict.deepEqual(own, [])
+        assert.strict.deepEqual(calls, ['getTwTime.mjs'])
+        assert.strict.deepEqual(offs, ['getTwTime.mjs'])
+        //所呼叫者須為wsemi之函數, 非檔內自寫之同名函數
+        let codeTw = strip(fs.readFileSync('./src/getTwTime.mjs', 'utf8'))
+        assert.ok(codeTw.includes('import timeTZ2offset from \'wsemi/src/timeTZ2offset.mjs\''), 'getTwTime須匯入wsemi之timeTZ2offset')
     })
 
 })
