@@ -8,8 +8,27 @@ A downloader for earthquake PGA data from Taiwan CWA.
 [![npm download](https://img.shields.io/npm/dm/w-dwdata-tweqmp.svg)](https://npmjs.org/package/w-dwdata-tweqmp) 
 [![jsdelivr download](https://img.shields.io/jsdelivr/npm/hm/w-dwdata-tweqmp.svg)](https://www.jsdelivr.com/package/npm/w-dwdata-tweqmp)
 
-## Documentation
-To view documentation or get support, visit [docs](https://yuda-lyu.github.io/w-dwdata-tweqmp/global.html).
+## 定位
+下載臺灣中央氣象署FTP之地震測站震度與PGA資料並解析
+
+## 何時用 / 不適用
+- 適用:自 FTP 或 SFTP 下載氣象署地震 PGA 數據檔(`*-townshipInt-All.txt`),每檔解析為一份 JSON(觀測時間、各測站代碼、經緯度、震度與三向 PGA)
+- 適用:增量累積各次地震之結果(遠端移除舊檔不會刪除既有結果)
+- 適用:手上已有數據檔、不需下載時,以 `checkData` 檢測內容、`parseData` 解析
+- 不適用:地震規模、深度、震央位置等地震目錄欄位(解析結果不含),請用 w-dwdata-tweq 或 w-dwdata-tweqod
+- 不適用:遠端資料夾混有其他格式之檔案(第 1 層之檔全部下載、不依檔名過濾,非此格式者列為失敗)
+- 不適用:地震波形(miniSEED)資料之解析,請用 w-data-mseed
+
+## API 一覽
+<!-- wpt:api:start files=WDwdataTweqmp.mjs,checkData.mjs,parseData.mjs -->
+
+| 名稱 | 參數 | 說明 |
+| --- | --- | --- |
+| WDwdataTweqmp | st, [st.transportation], [st.hostname], [st.port], [st.username], [st.password], [st.fdIni], [opt], [opt.fdTagRemove], [opt.fdDwStorageTemp], [opt.fdDwStorage], [opt.fdDwAttime], [opt.fdDwCurrent], [opt.fdResult], [opt.fdTaskCpActualSrc], [opt.fdTaskCpSrc], [opt.funDownload], [opt.funGetCurrent], [opt.funAdd], [opt.funModify], [opt.funRemove], [opt.timeToleranceRemove], [opt.srLog], [opt.useShowLog] | 基於檔案之下載台灣氣象署FTP地震數據與任務建構器 |
+| checkData | c | 檢測台灣氣象署地震PGA數據檔(*-townshipInt-All.txt)內容是否完整可解析，不拋錯 |
+| parseData | c | 解析台灣氣象署地震PGA數據檔(*-townshipInt-All.txt)內容 |
+
+<!-- wpt:api:end -->
 
 ## Installation
 
@@ -143,6 +162,52 @@ The folders that are written, emptied or deleted are never replaced by a default
 
 `opt` must be a plain object (its prototype is `Object.prototype` or `null`); only its own properties are read, each once. Any other `opt` (an array, a function, a class instance, a string, a revoked proxy) rejects with `invalid opt: must be a readable object`, because it might hold these options. The other options (`srLog`, `useShowLog`, `funDownload`, `funGetCurrent`, `funAdd`, `funModify`, `funRemove`) are handled as before: an unexpected value counts as not given. When the default `funDownload` is used, `st.fdDownloadTemp` (the temp folder of `w-ftp`) is checked by `w-dwdata-ftp` in the same way, before any folder is created.
 
+## 用法
+以寫入 1 個測站樣本之 `funDownload` 取代 FTP 下載(不連線),由預設之 `funAdd` 解析並寫出 `_result/<檔名>/<地震時間>.json`.請於空資料夾執行:
+
+```alias
+import fs from 'fs'
+import WDwdataTweqmp from 'w-dwdata-tweqmp/src/WDwdataTweqmp.mjs'
+
+//c, 樣本數據檔內容(觀測時間為UTC+0, 須以換行結束)
+let c = [
+    '觀測時間：2021-12-31 16:00:00',
+    '觀測長度(秒)：50',
+    '臺北市 >>',
+    'Staname=  北投區,Stacode=A002,Stalon=121.467,Stalat=25.126,震度0級,PGA(V)= 313.0,PGA(NS)= 313.6,PGA(EW)= 313.6',
+    '',
+].join('\n')
+let id = '100000-townshipInt-All.txt'
+
+//st, FTP連線資訊(本例不連線)
+let st = {
+    transportation: 'FTP',
+    hostname: '{hostname}',
+    port: 21,
+    username: '{username}',
+    password: '{password}',
+    fdIni: './',
+}
+
+let opt = {
+    //funDownload, 檔案放入fdDwStorageTemp, 回傳各檔之{ id: 檔名, hash }
+    funDownload: async() => {
+        fs.writeFileSync(`./_dwStorageTemp/${id}`, c, 'utf8')
+        return [{ id, hash: 'v1' }]
+    },
+}
+
+let ev = await WDwdataTweqmp(st, opt)
+let res = await new Promise((resolve) => ev.on('end', resolve))
+
+console.log(JSON.stringify(res))
+// => {"success":{"add":["100000-townshipInt-All.txt"],"modify":[],"remove":[]},"failed":[],"msgCancel":""}
+
+let eq = JSON.parse(fs.readFileSync(`./_result/${id}/20220101000000.json`, 'utf8'))
+console.log(eq.time, eq.data[0].town, eq.data[0].PGA)
+// => 2022-01-01T00:00:00+08:00 臺北市北投區 313.6
+```
+
 ## Breaking changes
 
 ### A path whose state cannot be read makes the item fail, and results of files still in storage are not removed
@@ -242,3 +307,6 @@ Applies to the release after 1.1.63 (`wsemi` 1.9.97 or later).
 - **Before**: `parseData` read the UTC+0 observation time as local time of the host before adding 8 hours. The result was correct only on a host in UTC+8. On other hosts `time` carried the offset of the host (for example `+00:00`), which denotes a different instant, and around daylight saving time changes or skipped days of the host `id`, `timeTag`, `timeRec` and `time` were off by the size of the change (usually one hour) or by one day. On a host in `Asia/Taipei`, observation times in the periods of historical daylight saving time got the offset `+09:00`, and for observation times before 1896 `id`, `timeTag` and `timeRec` were 6 minutes later than `time` (local mean time). Observation times of the years `0000` to `0099` were rejected as invalid.
 - **After**: the results are the same on every host and `time` always ends with `+08:00`. For present-day observation times the results are the same as before on a host in `Asia/Taipei`. Observation times of the years `0000` to `0099` that are real dates are accepted.
 - **Migration**: results written earlier are not changed by upgrading. If they were produced on a host that is not in UTC+8, or are of historical observation times processed on a host in `Asia/Taipei`, check `id`, `timeTag`, `timeRec` and `time` and regenerate the affected ones.
+
+## Documentation
+To view documentation or get support, visit [docs](https://yuda-lyu.github.io/w-dwdata-tweqmp/global.html).

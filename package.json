@@ -1,13 +1,14 @@
 {
   "name": "w-dwdata-tweqmp",
-  "version": "1.1.70",
+  "version": "1.1.71",
+  "description": "下載臺灣中央氣象署FTP之地震測站震度與PGA資料並解析",
   "main": "dist/w-dwdata-tweqmp.umd.js",
   "dependencies": {
-    "w-dwdata-ftp": "^1.1.70",
-    "wsemi": "^1.9.106"
+    "w-dwdata-ftp": "^1.1.71",
+    "wsemi": "^1.9.107"
   },
   "devDependencies": {
-    "w-package-tools": "^1.1.36"
+    "w-package-tools": "^1.1.37"
   },
   "scripts": {
     "test": "mocha --parallel \"test/*.test.mjs\" --timeout 180000",
@@ -25,7 +26,15 @@
     "tw",
     "eq",
     "pga",
-    "nodejs"
+    "nodejs",
+    "earthquake",
+    "strong-motion",
+    "cwa",
+    "ftp",
+    "地震",
+    "震度",
+    "地動加速度",
+    "中央氣象署"
   ],
   "author": "yuda-lyu(semisphere)",
   "license": "MIT"
