@@ -55,23 +55,27 @@
 
 | 規則 | 內容 | 狀態 | 測試 |
 |---|---|---|---|
-| R-FSE-01 | 預設處理函數呼叫 wsemi 之檔案函數(`fsCreateFolder`、`fsDeleteFolder`、`fsWriteTextAtomic`,失敗時回 `{ error }` 而不拋錯)一律經 wsemi 之 `chkFsResult` 檢查(本套件不留本地複本);移除舊項目所用之 Node `fs` 呼叫與資料夾判定 `fsIsFolder`(取狀態被拒時可拋錯)經 `callFs` 轉為同形後檢查(`saveResult` 建立結果資料夾前之 `fsIsFolder` 不在此列).有 error 即拋固定詞彙(`failed to create result folder`、`failed to write result file`、`failed to remove old result files`、`failed to delete result folder`),不帶路徑、id 與原錯誤訊息、不附 `cause`;原錯誤帶系統錯誤碼者設於 `code`.讀下載檔(`fs.readFileSync`)失敗照原生錯誤拋出 | 已做 | `test/unit-fsError.test.mjs` |
+| R-FSE-01 | 預設處理函數呼叫 wsemi 之檔案函數(`fsCreateFolder`、`fsDeleteFolder`、`fsWriteTextAtomic`,失敗時回 `{ error }` 而不拋錯)一律經 wsemi 之 `chkFsResult` 檢查(本套件不留本地複本);Node `fs` 呼叫與本套件之資料夾判定 `isRealFolder`(可拋錯)經 `callFs` 轉為同形後檢查,`getEntry` 自身回同形.有 error 即拋固定詞彙(`failed to create result folder`、`failed to write result file`、`failed to remove old result files`、`failed to delete result folder`、`failed to check the data file in fdDwStorage`),不帶路徑、id 與原錯誤訊息、不附 `cause`;原錯誤帶系統錯誤碼者設於 `code`.讀下載檔(`fs.readFileSync`)失敗照原生錯誤拋出 | 已做 | `test/unit-fsError.test.mjs` |
 | R-FSE-02 | 逐項函數(`funRemove`、`funAdd`、`funModify`)失敗:該項列 `failed`、不進 `fdDwCurrent`、不搬入 `fdDwStorage`(下輪重試),同輪其餘項照常;本套件不提供階段函數(`funAfterStart`、`funBeforeEnd`) | 已做 | 同上 |
-| R-FSE-03 | 預設 `funAdd`、`funModify` **先寫成功、再移除舊項目**:以 `fsWriteTextAtomic`(暫存檔再改名)寫出新結果,成功後才移除結果資料夾內新結果以外之全部項目(`removeOthers`:是否實體資料夾以 wsemi `fsIsFolder` 判定,實體資料夾遞迴刪除;其餘只移除本身——檔案、符號連結、一般目錄連結用 `unlinkSync`,`lstat` 回報為資料夾而非實體資料夾者(Windows 掛載點型目錄連結)用不遞迴之 `rmdirSync`);寫入失敗(含寫到一半)時舊結果逐位元組不變、不留暫存檔;移除失敗者該項列 `failed`(新結果已寫入、舊項目可能仍在,下輪重試).不另存舊結果副本(主控 2026-11-29 裁定) | 已做 | 同上 |
+| R-FSE-03 | 預設 `funAdd`、`funModify` **先寫成功、再移除舊項目**:以 `fsWriteTextAtomic`(暫存檔再改名)寫出新結果,成功後才移除結果資料夾內新結果以外之全部項目(`removeOthers`:是否實體資料夾以 `isRealFolder`(R-FSE-07)判定,實體資料夾經 `delFolder` 遞迴刪除;其餘只移除本身——檔案、符號連結、一般目錄連結用 `unlinkSync`,`lstat` 回報為資料夾而非實體資料夾者(Windows 掛載點型目錄連結)用不遞迴之 `rmdirSync`);寫入失敗(含寫到一半)時舊結果逐位元組不變、不留暫存檔;移除失敗者該項列 `failed`(新結果已寫入、舊項目可能仍在,下輪重試).不另存舊結果副本(主控 2026-11-29 裁定) | 已做 | 同上 |
 | R-FSE-05 | 選項 `fdResultTemp` 已移除(主控 2026-11-29 裁定):不建立、不清空任何暫存結果資料夾;使用端傳入時與其他未知選項同樣忽略(其指向之資料夾、檔案或連結不受影響) | 已做 | 同上(「傳入已移除之選項」案) |
-| R-FSE-04 | 預設 `funRemove` 以 `fs.lstatSync` 判定目標本身是否存在(不跟隨連結):不存在(`ENOENT`、`ENOTDIR`)視為已刪除,取不到狀態者拋 `failed to delete result folder`(不用 wsemi `fsExists`:其取不到狀態時回 false,會把失敗判為已刪除);存在而 wsemi `fsIsFolder` 判非實體資料夾(檔、符號連結、目錄連結含目標不存在者、掛載點型目錄連結)拋同一訊息且不刪、不跟隨連結;實體資料夾才呼叫 `fsDeleteFolder` 並檢查回傳 | 已做 | 同上(掛載點型案僅 Windows) |
+| R-FSE-04 | 預設 `funRemove` 以 `getEntry`(`fs.lstatSync`,不跟隨連結)判定目標本身是否存在:不存在(`ENOENT`、`ENOTDIR`)視為已刪除,取不到狀態者拋 `failed to delete result folder`;存在而 `isRealFolder` 判非實體資料夾(檔、符號連結、目錄連結含目標不存在者、掛載點型目錄連結)或無法判定者拋同一訊息且不刪、不跟隨連結;實體資料夾才經 `delFolder` 刪除 | 已做 | 同上(掛載點型案僅 Windows) |
+| R-FSE-07 | **取狀態之四態:不存在／是／否／無法判定**.預設處理函數不得把「無法判定」(`lstat` 拋 `ENOENT`、`ENOTDIR` 以外之錯誤)當成不存在或非資料夾:該項拋當步之固定詞彙、`code` 為該次錯誤碼,不據以刪除或寫入.作法:是否有項目用 `getEntry`(不用 wsemi `fsExists`:`lstat` 與 `stat` 皆遭拒時回 false);是否實體資料夾用 `isRealFolder`(wsemi `fsIsFolderCore` 注入 `fs` 而記下 `lstat` 之錯誤;連結之判定仍以 wsemi 為單一實作.不直接用 wsemi `fsIsFolder`:1.9.105 起取狀態遭拒回 false 而不拋錯);刪資料夾一律經 `delFolder`:`fsDeleteFolder` 之後另以 `getEntry` 確認已無項目(`fsDeleteFolder` 於兩種取狀態皆遭拒時回「不存在」之成功而未刪除),仍有項目或無法判定即失敗.`saveResult` 僅於確認沒有項目時呼叫 `fsCreateFolder`,有項目而非實體資料夾者不寫入(不經連結寫入目標) | 已做 | `test/unit-fsError.test.mjs`(判定、刪除各階段遭拒之 `lstat` 單拒與 `lstat`＋`stat` 雙拒、刪除空轉、連結＋遭拒、`ENOTDIR`、判定當下消失) |
+| R-FSE-08 | **數據檔仍在 `fdDwStorage` 之項不刪**.使用預設 `funDownload`(`opt.funDownload` 未給或非函數)時,下載清單=本輪下載∪`fdDwStorage` 全部檔(增量模式),故數據檔仍在者被判為刪除即表示清單讀取不完整(wsemi `fsTreeFolder` 於列舉中途取不到資料夾狀態時回空清單而不拋錯):呼叫 `funRemove`(預設或自訂)之前先經 `chkNotStored`,數據檔仍在拋 `can not remove an item whose data file is still in fdDwStorage`,無法判定拋 `failed to check the data file in fdDwStorage`(帶 `code`),兩者皆不呼叫 `funRemove`、該項列 `failed`.主鍵值非單一名稱者不組路徑、照常交 `funRemove`;自訂 `funDownload` 者不核對(其清單為準) | 已做 | 同上(含逐一對 `fdDwStorage` 之第 k 次 `lstat` 遭拒之掃描案) |
 | R-FSE-06 | 任務紀錄資料夾(`fdTaskCpSrc`、`fdTaskCpActualSrc`)無法建立或使用時(含紀錄檔位置為資料夾),`WDwdataTweqmp` 回傳之 Promise 於建構時 reject 固定訊息(`invalid fdTaskCpSrc: can not be created or used as a folder`、`fdTaskCpActualSrc` 同形;不帶路徑),不建立事件流程、不呼叫 `funDownload`、不改動 `fdDwCurrent`;本套件不包裝、不轉成事件.其後紀錄讀寫失敗或內容異常者該項列 `failed`.下載階段之工作資料夾(`fdDwStorageTemp`、`fdDwStorage`、`fdDwAttime`)為指向其上層以外之掛載點型目錄連結時,預設下載之本輪取消.以上行為由 w-data-scheduler(1.0.80 起)、w-dwdata-ftp 與 wsemi(1.9.86 起)提供,README〈Breaking changes〉與 JSDoc 載明 | 已做(依賴行為) | `test/unit-fsError.test.mjs`(任務紀錄資料夾 4 案、下載階段工作資料夾案) |
 
-站點全集(`src/WDwdataTweqmp.mjs` 之檔案操作呼叫;盤點指令 `git grep -nE "fs(IsFolder|CreateFolder|DeleteFolder)\(|fsWriteTextAtomic\(|callFs\(|fs\.[a-zA-Z]+Sync\(" -- src`):
+站點全集(`src/WDwdataTweqmp.mjs` 之檔案操作呼叫;盤點指令 `git grep -nE "fs(IsFolder|IsFolderCore|CreateFolder|DeleteFolder)\(|fsWriteTextAtomic\(|(callFs|getEntry|isRealFolder|delFolder|chkNotStored)\(|fs\.[a-zA-Z]+Sync\b" -- src`):
 
 | 位置 | 呼叫 | 檢查 |
 |---|---|---|
 | 建構期 | (無:2026-12-02 起本套件不自行建立資料夾,7 個資料夾由 w-dwdata-ftp 於其全部檢測通過後建立,見 R-WT-04;原 `fsIsFolder`、`fsCreateFolder` ×7 已移除) | — |
-| `funRemoveDef` | `lstatSync`(是否存在)、`fsIsFolder`(經 `callFs`)、`fsDeleteFolder` | `chkFsResult`(另有 `getFdItem` 守衛) |
-| `saveResult`(`funAdd`、`funModify`) | `readFileSync`、`fsIsFolder`、`fsCreateFolder`、`fsWriteTextAtomic` | `fsCreateFolder`、`fsWriteTextAtomic` 經 `chkFsResult` |
-| `removeOthers` | `readdirSync`、`lstatSync`、`fsIsFolder`、`rmdirSync`、`unlinkSync`(皆經 `callFs`)、`fsDeleteFolder` | `chkFsResult` |
+| `funRemoveDef` | `getEntry`(是否有項目)、`isRealFolder`(經 `callFs`)、`delFolder` | `chkFsResult`(另有 `getFdItem` 守衛) |
+| `saveResult`(`funAdd`、`funModify`) | `readFileSync`、`getEntry`、`fsCreateFolder`、`isRealFolder`(經 `callFs`)、`fsWriteTextAtomic` | 除 `readFileSync` 外經 `chkFsResult` |
+| `removeOthers` | `readdirSync`、`lstatSync`、`isRealFolder`、`rmdirSync`、`unlinkSync`(皆經 `callFs`)、`delFolder` | `chkFsResult` |
+| `delFolder` | `fsDeleteFolder`、`getEntry`(刪後確認) | `chkFsResult` |
+| `chkNotStored`(預設 `funDownload` 時於任何 `funRemove` 之前) | `getEntry` | `chkFsResult` |
 
-預設 `funDownload`、`funGetCurrent` 由 w-dwdata-ftp 提供,其檔案操作不在本套件.
+預設 `funDownload`、`funGetCurrent` 由 w-dwdata-ftp 提供,其檔案操作不在本套件(其列舉不完整之後果於刪除端由 R-FSE-08 擋下;被誤判為新增之項照常列 `failed` 或重做).
 
 ## R-WT 寫入目標之路徑、刪除時機與 opt 讀取(`src/WDwdataTweqmp.mjs`;主控 2026-12-02 裁排,比照 w-dwdata-ftp 1.1.63)
 

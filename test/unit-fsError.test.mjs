@@ -20,6 +20,8 @@ import { mkMountLink, isMountLink } from './lib/mountLink.mjs'
 //4. 選項fdResultTemp已移除: 傳入時忽略, 不建立亦不清空其指向之資料夾
 //5. 掛載點型目錄連結(lstat為資料夾而實際位於他處, 僅Windows)依連結處理: 作為結果資料夾本身時列failed, 作為其內之項目時只移除連結本身
 //6. 任務紀錄資料夾(fdTaskCpSrc、fdTaskCpActualSrc)無法建立或使用時(位置為檔案、紀錄檔位置為資料夾), 本套件之建構以固定訊息reject, 不建立事件流程(w-data-scheduler 1.0.80起於建構期拋出)
+//7. 路徑之狀態無法判定(取狀態遭拒, 僅lstat或lstat與stat皆拒)時, 該項列failed、帶code, 不刪除、不建立、不寫入; 刪除後須確認已無項目才算成功
+//8. 使用預設funDownload時, 數據檔仍在fdDwStorage(或無法判定)之項不是被刪除之項: 不呼叫funRemove(預設與自訂皆同), 該項列failed; 清單讀取不完整亦不得刪掉舊項之結果
 //各失敗原因以真實檔案系統狀況製造(目的位置被檔案或目錄連結占用); 難以決定性製造者(建立、刪除、寫入、改名被拒)以fs之替身對指定路徑拋出系統錯誤
 //經本機假FTP伺服器走預設funDownload, port給0由系統指派; 不連外部服務
 describe('fsError', function() {
@@ -808,7 +810,343 @@ describe('fsError', function() {
         chkRemoveOk(await run(env, opt))
     })
 
+    //狀態無法判定(取狀態遭拒)
+
+    //denyModes, 拒讀之兩種方式: lstat與stat皆拒, 或僅lstat拒(stat可取得)
+    let denyModes = ['both', 'lstat']
+
+    //denyAt, 自指定之逐項事件開始起(至其結束止)令fp之取狀態呼叫拋出code之錯誤; mode為'both'(lstat與stat)或'lstat'; skip為放行之lstat次數; times為lstat拋錯次數上限
+    let denyAt = (event, id, fp, mode, opt = {}) => {
+        let skip = _.get(opt, 'skip', 0)
+        let times = _.get(opt, 'times', Infinity)
+        let code = _.get(opt, 'code', 'EPERM')
+        let ms = []
+        let hit = 0
+        let onChange = (msg) => {
+            if (msg.event !== event || msg.id !== id) {
+                return
+            }
+            if (msg.msg === 'start...') {
+                ms.push(mockFail('lstatSync', 0, fp, code, { skip, times, onHit: () => hit++ }))
+                if (mode === 'both') {
+                    ms.push(mockFail('statSync', 0, fp, code))
+                }
+                return
+            }
+            _.each(ms.splice(0), (m) => m.restore())
+        }
+        return { onChange, hit: () => hit }
+    }
+
+    let evRemove = 'proc-remove-callfun-remove'
+    let evAdd = 'proc-add-callfun-add'
+    let evModify = 'proc-diff-callfun-modify'
+
+    //errOf, 排程器輸出之錯誤物件預期內容(固定訊息、帶系統錯誤碼)
+    let errOf = (msg, code = 'EPERM') => {
+        return [{ msg, code, cause: undefined, keys: ['code'] }]
+    }
+
+    it('test fsError: 預設funRemove於判定存在、判定型別、刪除各階段讀不到目標狀態(lstat與stat皆拒、僅lstat拒)時, 該項列failed、帶code且結果保留, 排除後下輪成功', async function() {
+        for (let mode of denyModes) {
+            for (let skip of [0, 1, 2]) {
+                let tag = `rmDeny-${mode}-${skip}`
+                let { env, opt, fp } = await initRemove(tag)
+                mkTarget(fp)
+                let d = denyAt(evRemove, idGhost, fp, mode, { skip })
+
+                let r1 = await runCapture(env, opt, d.onChange)
+                assert.ok(d.hit() >= 1, `[${tag}] 替身須實際被呼叫`)
+                chkRemoveFail(r1)
+                assert.strict.deepEqual([tag, r1.errs.map(pickErr)], [tag, errOf('failed to delete result folder')])
+                assert.strict.deepEqual([tag, walk(fp)], [tag, { 'keep.txt': 'keep' }])
+
+                chkRemoveOk(await run(env, opt))
+                assert.ok(!fs.existsSync(fp), `[${tag}] 結果資料夾須已刪除`)
+            }
+        }
+    })
+
+    it('test fsError: 預設funRemove取目標狀態得ENOTDIR(上層不是資料夾)時視為不存在, 列為成功', async function() {
+        let { env, opt, fp } = await initRemove('rmNotDir')
+        let d = denyAt(evRemove, idGhost, fp, 'lstat', { code: 'ENOTDIR' })
+
+        let r1 = await run(env, opt, d.onChange)
+        assert.ok(d.hit() >= 1, '替身須實際被呼叫')
+        assert.strict.deepEqual(r1.res, resOf({ add: [fnA], remove: [idGhost] }))
+        assert.strict.deepEqual(r1.evs, [])
+    })
+
+    it('test fsError: 預設funRemove於判定型別時目標已消失(ENOENT、ENOTDIR)者列failed且不帶code(非無法判定), 不刪除', async function() {
+        for (let code of ['ENOENT', 'ENOTDIR']) {
+            let { env, opt, fp } = await initRemove(`rmVanish-${code}`)
+            mkTarget(fp)
+            let d = denyAt(evRemove, idGhost, fp, 'lstat', { skip: 1, times: 1, code })
+
+            let r1 = await runCapture(env, opt, d.onChange)
+            assert.strict.deepEqual([code, d.hit()], [code, 1])
+            chkRemoveFail(r1)
+            assert.strict.deepEqual([code, r1.errs.map(pickErr)], [code, [{ msg: 'failed to delete result folder', code: undefined, cause: undefined, keys: [] }]])
+            assert.strict.deepEqual([code, walk(fp)], [code, { 'keep.txt': 'keep' }])
+        }
+    })
+
+    it('test fsError: 預設funRemove刪除後目標仍在(刪除未作用)時, 該項列failed而不列成功', async function() {
+        let { env, opt, fp } = await initRemove('rmNoop')
+        mkTarget(fp)
+        let ori = fs.rmSync
+        let n = 0
+        let m = mock.method(fs, 'rmSync', function(...args) {
+            if (typeof args[0] === 'string' && path.resolve(args[0]) === path.resolve(fp)) {
+                n++
+                return undefined //不刪除亦不拋錯
+            }
+            return ori.apply(this, args)
+        })
+        mocks.push({ restore: () => m.mock.restore() })
+
+        let r1 = await runCapture(env, opt)
+        assert.strict.deepEqual(n, 1)
+        chkRemoveFail(r1)
+        assert.strict.deepEqual(r1.errs.map(pickErr), [{ msg: 'failed to delete result folder', code: undefined, cause: undefined, keys: [] }])
+        assert.strict.deepEqual(walk(fp), { 'keep.txt': 'keep' })
+    })
+
+    it('test fsError: 預設funAdd之結果資料夾位置讀不到狀態(新項目, 位置尚無項目)時, 該項列failed、帶code且不建立不寫入, 排除後下輪成功', async function() {
+        for (let mode of denyModes) {
+            let tag = `addDeny-${mode}`
+            let env = await initEnv(tag)
+            setSrv(env, { [fnA]: cA1 })
+            let fd = `${env.fds.fdResult}/${fnA}`
+            let d = denyAt(evAdd, fnA, fd, mode)
+
+            let r1 = await runCapture(env, {}, d.onChange)
+            assert.ok(d.hit() >= 1, `[${tag}] 替身須實際被呼叫`)
+            assert.strict.deepEqual([tag, r1.res], [tag, resOf({ failed: failedOf('add', fnA) })])
+            assert.strict.deepEqual([tag, r1.evs], [tag, evsItemFail('add', fnA, 'failed to create result folder')])
+            assert.strict.deepEqual([tag, r1.errs.map(pickErr)], [tag, errOf('failed to create result folder')])
+            assert.strict.deepEqual([tag, r1.result, r1.current], [tag, {}, {}])
+
+            let r2 = await run(env)
+            assert.strict.deepEqual([tag, r2.res, r2.result], [tag, resOf({ add: [fnA] }), getRes({ [fnA]: cA1 })])
+        }
+    })
+
+    it('test fsError: 預設funAdd與funModify之既有結果資料夾讀不到狀態(判定存在、判定型別)時, 該項列failed、帶code且舊結果逐位元組不變, 排除後下輪成功', async function() {
+        for (let mode of denyModes) {
+            for (let skip of [0, 1]) {
+                for (let kind of ['add', 'modify']) {
+                    let tag = `keepDeny-${mode}-${skip}-${kind}`
+                    let env = await initEnv(tag)
+                    let fd = `${env.fds.fdResult}/${fnA}`
+                    setSrv(env, { [fnA]: cA1 })
+                    if (kind === 'add') { //尚未處理過而結果資料夾已有舊檔(如前次中斷)
+                        fs.mkdirSync(fd, { recursive: true })
+                        fs.writeFileSync(`${fd}/19990101000000.json`, 'old', 'utf8')
+                    }
+                    else {
+                        await run(env)
+                        setSrv(env, { [fnA]: cA2 })
+                    }
+                    let old = walk(env.fds.fdResult)
+                    let d = denyAt(kind === 'add' ? evAdd : evModify, fnA, fd, mode, { skip })
+
+                    let r1 = await runCapture(env, {}, d.onChange)
+                    assert.ok(d.hit() >= 1, `[${tag}] 替身須實際被呼叫`)
+                    assert.strict.deepEqual([tag, r1.res], [tag, resOf({ failed: failedOf(kind, fnA) })])
+                    assert.strict.deepEqual([tag, r1.errs.map(pickErr)], [tag, errOf('failed to create result folder')])
+                    assert.strict.deepEqual([tag, r1.result], [tag, old])
+
+                    let r2 = await run(env)
+                    assert.strict.deepEqual([tag, r2.res.success[kind], r2.result], [tag, [fnA], getRes({ [fnA]: kind === 'add' ? cA1 : cA2 })])
+                }
+            }
+        }
+    })
+
+    it('test fsError: 預設funAdd之結果資料夾位置為目錄連結且讀不到其狀態時, 該項列failed且不經連結寫入目標', async function() {
+        let env = await initEnv('addLinkDeny')
+        setSrv(env, { [fnA]: cA1 })
+        let fdTgt = `${env.base}/linkTarget`
+        mkTarget(fdTgt)
+        let fd = `${env.fds.fdResult}/${fnA}`
+        mkJunction(fdTgt, fd)
+        let d = denyAt(evAdd, fnA, fd, 'both')
+
+        let r1 = await runCapture(env, {}, d.onChange)
+        assert.ok(d.hit() >= 1, '替身須實際被呼叫')
+        assert.strict.deepEqual(r1.res, resOf({ failed: failedOf('add', fnA) }))
+        assert.strict.deepEqual(r1.errs.map(pickErr), errOf('failed to create result folder'))
+        assert.strict.deepEqual(walk(fdTgt), { 'keep.txt': 'keep' })
+        assert.strict.deepEqual(r1.result, { [fnA]: '<link>' })
+    })
+
+    it('test fsError: 預設funAdd移除舊子資料夾時於刪除階段讀不到其狀態(lstat與stat皆拒、僅lstat拒)時, 該項列failed、帶code而不列成功, 排除後下輪成功', async function() {
+        for (let mode of denyModes) {
+            let tag = `subDeny-${mode}`
+            let env = await initEnv(tag)
+            setSrv(env, { [fnA]: cA1 })
+            let fd = `${env.fds.fdResult}/${fnA}`
+            fs.mkdirSync(`${fd}/sub`, { recursive: true })
+            fs.writeFileSync(`${fd}/sub/x.txt`, 'x', 'utf8')
+            //第1次(取項目本身狀態)、第2次(資料夾判定)放行, 其後(刪除函數與刪後確認)拒讀
+            let d = denyAt(evAdd, fnA, `${fd}/sub`, mode, { skip: 2 })
+
+            let r1 = await runCapture(env, {}, d.onChange)
+            assert.ok(d.hit() >= 1, `[${tag}] 替身須實際被呼叫`)
+            assert.strict.deepEqual([tag, r1.res], [tag, resOf({ failed: failedOf('add', fnA) })])
+            assert.strict.deepEqual([tag, r1.errs.map(pickErr)], [tag, errOf('failed to remove old result files')])
+            assert.strict.deepEqual([tag, fs.readFileSync(`${fd}/sub/x.txt`, 'utf8')], [tag, 'x'])
+
+            let r2 = await run(env)
+            assert.strict.deepEqual([tag, r2.res, r2.result], [tag, resOf({ add: [fnA] }), getRes({ [fnA]: cA1 })])
+        }
+    })
+
+    //清單讀取不完整(使用預設funDownload時, 數據檔仍在fdDwStorage之項被判為刪除)
+
+    let msgStored = 'can not remove an item whose data file is still in fdDwStorage'
+
+    //onGetCurrent, 於預設funDownload列舉完畢、funGetCurrent列舉前執行fn(模擬前者之清單漏掉後者列得之檔)
+    let onGetCurrent = (fn) => {
+        return (msg) => {
+            if (msg.event === 'proc-callfun-getCurrent' && msg.msg === 'start...') {
+                fn()
+            }
+        }
+    }
+
+    it('test fsError: 使用預設funDownload時, 數據檔仍在fdDwStorage之項被判為刪除者列failed, 預設與自訂之funRemove皆不執行, 結果保留', async function() {
+        for (let kind of ['def', 'custom']) {
+            let env = await initEnv(`stored-${kind}`)
+            setSrv(env, { [fnA]: cA1 })
+            let fp = `${env.fds.fdResult}/${idGhost}`
+            mkTarget(fp)
+            let calls = []
+            let opt = kind === 'custom' ? { funRemove: async(v) => calls.push(v.id) } : {}
+
+            let r1 = await run(env, opt, onGetCurrent(() => {
+                fs.writeFileSync(`${env.fds.fdDwStorage}/${idGhost}`, cB1, 'utf8')
+            }))
+            assert.strict.deepEqual([kind, r1.res], [kind, resOf({ add: [fnA], failed: failedOf('remove', idGhost) })])
+            assert.strict.deepEqual([kind, r1.evs], [kind, evsItemFail('remove', idGhost, msgStored)])
+            assert.strict.deepEqual([kind, calls], [kind, []])
+            assert.strict.deepEqual([kind, walk(fp)], [kind, { 'keep.txt': 'keep' }])
+            assert.strict.deepEqual([kind, r1.storage], [kind, { [fnA]: cA1, [idGhost]: cB1 }])
+        }
+    })
+
+    it('test fsError: 使用預設funDownload時, 無法判定數據檔是否仍在fdDwStorage者該項列failed、帶code, funRemove不執行, 排除後下輪成功', async function() {
+        let { env, opt, fp } = await initRemove('storedDeny')
+        mkTarget(fp)
+        let d = denyAt(evRemove, idGhost, `${env.fds.fdDwStorage}/${idGhost}`, 'lstat')
+
+        let r1 = await runCapture(env, opt, d.onChange)
+        assert.ok(d.hit() >= 1, '替身須實際被呼叫')
+        assert.strict.deepEqual(r1.res, resOf({ add: [fnA], failed: failedOf('remove', idGhost) }))
+        assert.strict.deepEqual(r1.evs, evsItemFail('remove', idGhost, 'failed to check the data file in fdDwStorage'))
+        assert.strict.deepEqual(r1.errs.map(pickErr), errOf('failed to check the data file in fdDwStorage'))
+        assert.strict.deepEqual(walk(fp), { 'keep.txt': 'keep' })
+
+        chkRemoveOk(await run(env, opt))
+        assert.ok(!fs.existsSync(fp), '結果資料夾須已刪除')
+    })
+
+    it('test fsError: 自訂funDownload時其清單即為準: 被判為刪除之項照常刪除, 不因fdDwStorage內有同名檔而擋下', async function() {
+        let { env, fp } = await initRemove('storedCustomDw')
+        mkTarget(fp)
+        fs.writeFileSync(`${env.fds.fdDwStorage}/${idGhost}`, cB1, 'utf8')
+        let opt = {
+            funDownload: async() => [{ id: 'x', hash: 'h1' }],
+            funGetCurrent: async() => [{ id: idGhost, hash: 'g' }],
+            funAdd: async() => {},
+        }
+
+        let r1 = await run(env, opt)
+        assert.strict.deepEqual(r1.res.success.remove, [idGhost])
+        assert.strict.deepEqual(r1.res.failed, [])
+        assert.ok(!fs.existsSync(fp), '結果資料夾須已刪除')
+    })
+
+    it('test fsError: 主鍵值非單一名稱之項不以其組fdDwStorage內之路徑, 原樣交自訂funRemove', async function() {
+        let env = await initEnv('storedNotName')
+        setSrv(env, { [fnA]: cA1 })
+        let id = '../x'
+        fs.writeFileSync(`${env.base}/x`, 'x', 'utf8') //即fdDwStorage/../x
+        let calls = []
+        let opt = {
+            funGetCurrent: async() => [{ id, hash: 'g' }],
+            funRemove: async(v) => calls.push(v.id),
+        }
+
+        let r1 = await run(env, opt)
+        assert.strict.deepEqual(calls, [id])
+        assert.strict.deepEqual(r1.res.success.remove, [id])
+    })
+
+    it('test fsError: 預設funDownload列舉fdDwStorage時任一次讀不到其狀態, 本輪未下載到之舊項結果皆不被刪除, 其後各輪照常', async function() {
+        //countLstat, 計算一輪中fdDwStorage本身被lstat之次數
+        let countLstat = (fd) => {
+            let n = 0
+            let ori = fs.lstatSync
+            let m = mock.method(fs, 'lstatSync', function(...args) {
+                if (typeof args[0] === 'string' && path.resolve(args[0]) === path.resolve(fd)) {
+                    n++
+                }
+                return ori.apply(this, args)
+            })
+            let o = { restore: () => m.mock.restore(), num: () => n }
+            mocks.push(o)
+            return o
+        }
+
+        //prep, 第1輪下載A、B成功, 其後伺服器只剩A(B為舊項)
+        let prep = async(tag) => {
+            let env = await initEnv(tag)
+            setSrv(env, { [fnA]: cA1, [fnB]: cB1 })
+            await run(env)
+            setSrv(env, { [fnA]: cA2 })
+            return env
+        }
+
+        let env0 = await prep('listCount')
+        let c = countLstat(env0.fds.fdDwStorage)
+        await run(env0)
+        c.restore()
+        let num = c.num()
+        assert.ok(num >= 4, `預設流程須有對fdDwStorage取狀態之呼叫(實際${num})`)
+
+        let relB = relOf(fnB, cB1)
+        for (let k = 1; k <= num; k++) {
+            let env = await prep(`listDeny-${k}`)
+            let m = mockFail('lstatSync', 0, env.fds.fdDwStorage, 'EACCES', { skip: k - 1, times: 1 })
+            let r1 = await run(env)
+            assert.strict.deepEqual([k, m.hit()], [k, 1])
+            m.restore()
+            assert.ok(!r1.res.success.remove.includes(fnB), `[k=${k}] 舊項不得列為刪除成功`)
+            assert.strict.deepEqual([k, r1.result[relB]], [k, JSON.stringify(parseData(cB1))])
+            let r2 = await run(env)
+            assert.strict.deepEqual([k, r2.result[relB], r2.result[relOf(fnA, cA2)]], [k, JSON.stringify(parseData(cB1)), JSON.stringify(parseData(cA2))])
+        }
+    })
+
     //掛載點型目錄連結(lstat回報為資料夾而實際位於他處, 僅Windows)
+
+    it('test fsError: 預設funRemove之目標為指向同一上層內他項之掛載點型目錄連結時, 該項列failed, 連結與其指向之他項結果皆保留(僅Windows)', async function() {
+        if (process.platform !== 'win32') {
+            this.skip() //掛載點型目錄連結僅Windows有
+        }
+        let { env, opt, fp } = await initRemove('removeMountSibling')
+        let fdSib = `${env.fds.fdResult}/other`
+        mkTarget(fdSib)
+        mkMountLink(fdSib, fp)
+
+        chkRemoveFail(await run(env, opt))
+        assert.ok(isMountLink(fp), '連結須保留')
+        assert.strict.deepEqual(walk(fdSib), { 'keep.txt': 'keep' })
+
+        fs.rmdirSync(fp)
+    })
 
     it('test fsError: 預設funAdd之結果資料夾位置為掛載點型目錄連結時, 該項列failed且不經連結改動目標(僅Windows)', async function() {
         if (process.platform !== 'win32') {
@@ -887,6 +1225,37 @@ describe('fsError', function() {
         assert.strict.deepEqual(r2.res, resOf({ modify: [fnA] }))
         assert.strict.deepEqual(r2.result, getRes({ [fnA]: cA2 }))
         chk(r2)
+    })
+
+    it('test fsError: 預設funAdd與funModify寫成功後, 結果資料夾內指向同層他項之掛載點型目錄連結只移除連結本身, 該項列成功(僅Windows)', async function() {
+        if (process.platform !== 'win32') {
+            this.skip() //掛載點型目錄連結僅Windows有
+        }
+        let env = await initEnv('residueMountSibling')
+        setSrv(env, { [fnA]: cA1 })
+        let fd = `${env.fds.fdResult}/${fnA}`
+        let mk = () => {
+            mkTarget(`${fd}/zsib`)
+            mkMountLink(`${fd}/zsib`, `${fd}/asib`)
+            let names = fs.readdirSync(fd)
+            assert.ok(names.indexOf('asib') < names.indexOf('zsib'), '前提: 連結須於其目標仍在時先被處理')
+        }
+
+        //funAdd
+        fs.mkdirSync(fd, { recursive: true })
+        mk()
+        let r1 = await run(env)
+        assert.strict.deepEqual(r1.res, resOf({ add: [fnA] }))
+        assert.strict.deepEqual(r1.evs, [])
+        assert.strict.deepEqual(r1.result, getRes({ [fnA]: cA1 }))
+
+        //funModify
+        mk()
+        setSrv(env, { [fnA]: cA2 })
+        let r2 = await run(env)
+        assert.strict.deepEqual(r2.res, resOf({ modify: [fnA] }))
+        assert.strict.deepEqual(r2.evs, [])
+        assert.strict.deepEqual(r2.result, getRes({ [fnA]: cA2 }))
     })
 
     it('test fsError: 預設funAdd移除結果資料夾內之掛載點型目錄連結失敗時, 該項列failed, 排除後下輪成功(僅Windows)', async function() {

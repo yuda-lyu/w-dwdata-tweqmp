@@ -145,6 +145,19 @@ The folders that are written, emptied or deleted are never replaced by a default
 
 ## Breaking changes
 
+### A path whose state cannot be read makes the item fail, and results of files still in storage are not removed
+Applies to the release after 1.1.69 (`wsemi` 1.9.106 or later).
+
+- **Before** (up to 1.1.69 installed with `wsemi` 1.9.105 or later, where `fsIsFolder` returns `false` instead of throwing when the state of a path cannot be read):
+  - The default `funRemove`, `funAdd` and `funModify` could treat such a folder as "not a folder": the error of the failed item had no `code`, or the `code` of a wrong follow-up operation (for example `ENOTEMPTY`) instead of the reason (such as `EPERM`).
+  - When neither `lstat` nor `stat` could read the path, the default `funRemove` could report the item as removed although the folder was still there, and the default `funAdd` and `funModify` could write through a junction at `fdResult/<id>`.
+  - With the default `funDownload`, a transient error while the storage folder was listed could give an incomplete list: items whose data files were still in `fdDwStorage` were judged as removed, their results were deleted, reported as success and not created again.
+- **After**:
+  - A state that cannot be read (any `lstat` error other than `ENOENT` and `ENOTDIR`) is neither "missing" nor "not a folder": the item is listed in `failed` with the fixed message of the step and the `code` of that error, and nothing is deleted or written on the basis of it.
+  - After deleting a folder the default functions check that nothing is left at the path; otherwise the item is listed in `failed`.
+  - With the default `funDownload`, `funRemove` (the default one or yours) is not called for an item whose data file is still in `fdDwStorage`; the item is listed in `failed` with `can not remove an item whose data file is still in fdDwStorage`, or with `failed to check the data file in fdDwStorage` (with `code`) when that cannot be determined. A custom `funDownload` is not affected.
+- **Migration**: none in normal operation. While the storage folder can be read, the default download list contains every file of `fdDwStorage`, so an item whose data file is still there is not judged as removed in the first place. The exception is a custom `funGetCurrent` whose ids differ from the stored file names only in letter case (on Windows they point to the same file): such an item is now listed in `failed` instead of removing the result, so return the stored file names.
+
 ### Invalid folder options, `timeToleranceRemove` and `opt` are rejected
 Applies to the release after 1.1.59 (`wsemi` 1.9.93 or later, `w-dwdata-ftp` 1.1.63 or later).
 
@@ -208,7 +221,7 @@ Applies to the release after 1.1.51.
 Applies to the release after 1.1.51 (`wsemi` 1.9.86 or later).
 
 - **Before**: a junction whose target is written as a volume GUID path (`\\?\Volume{...}`) was treated as a real folder. When `fdResult/<id>` was such a junction, the default `funAdd` and `funModify` worked inside the folder it points to, and the default `funRemove` removed the junction and reported success.
-- **After**: such a junction that points outside its parent folder is treated like any other link (one that points to another entry of the same parent folder is not detected by `wsemi` and is still treated as a folder).
+- **After**: such a junction that points outside its parent folder is treated like any other link (one that points to another entry of the same parent folder was not detected by the `wsemi` of that release; with `wsemi` 1.9.106 it is treated as a link too).
   - When `fdResult/<id>` is such a junction, the default `funAdd`, `funModify` and `funRemove` list the item as failed and leave both the junction and its target unchanged.
   - When such a junction is an entry inside `fdResult/<id>`, the default `funAdd` and `funModify` remove only the junction itself, as before.
   - When `fdDwStorageTemp`, `fdDwStorage` or `fdDwAttime` is such a junction, a round with the default `funDownload` is cancelled (`msgCancel` is `error at proc-callfun-download`).

@@ -16,13 +16,14 @@ let volumeRootOf = (root) => {
 }
 
 
-//isMountLink, fp是否為掛載點型目錄連結: lstat為資料夾而其實際位置之上層不是上層之實際位置
+//isMountLink, fp是否為掛載點型目錄連結: lstat為資料夾而其實際位置不是上層之實際位置內之同名項目(含指向同一上層內他項者)
 let isMountLink = (fp) => {
     let st = fs.lstatSync(fp)
     if (st.isSymbolicLink() || !st.isDirectory()) {
         return false
     }
-    return path.dirname(fs.realpathSync.native(fp)) !== fs.realpathSync.native(path.dirname(fp))
+    let real = fs.realpathSync.native(fp)
+    return path.dirname(real) !== fs.realpathSync.native(path.dirname(fp)) || path.basename(real).toLowerCase() !== path.basename(fp).toLowerCase()
 }
 
 
