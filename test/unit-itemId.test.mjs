@@ -349,13 +349,26 @@ describe('itemId', function() {
         let idGhost = `tweqmp-itemId-${process.pid}-${Date.now().toString(36)}`
         assert.ok(!fs.existsSync(`${drive}/${idGhost}`), '磁碟根目錄不得已有同名項目')
 
-        //僅刪除項(不新增與變更), 使任何情形下皆不寫入磁碟根目錄
-        let r = await run(env, {
-            cur: [keeper, { id: idGhost, hash: 'old' }],
-            att: [keeper],
-            opt: { fdResult: drive },
-        })
-        chkAllFail(r, 'remove', [idGhost], msgInside)
+        //'C:'指該磁碟之目前工作目錄: 八個工作資料夾互相包含者由w-dwdata-ftp於建構時拒絕, 故執行期間切至不含其他工作資料夾之空資料夾, 其他工作資料夾改給絕對路徑
+        let fdCwd = path.resolve(`${env.base}/cwd`)
+        fs.mkdirSync(fdCwd, { recursive: true })
+        env.fds = _.mapValues(env.fds, (fd) => path.resolve(fd))
+        let cwdOri = process.cwd()
+        process.chdir(fdCwd)
+        try {
+
+            //僅刪除項(不新增與變更), 使任何情形下皆不寫入磁碟根目錄
+            let r = await run(env, {
+                cur: [keeper, { id: idGhost, hash: 'old' }],
+                att: [keeper],
+                opt: { fdResult: drive },
+            })
+            chkAllFail(r, 'remove', [idGhost], msgInside)
+            assert.deepStrictEqual(fs.readdirSync(fdCwd), [], '磁碟機相對路徑所指之資料夾不得有寫入')
+        }
+        finally {
+            process.chdir(cwdOri)
+        }
     })
 
 })
