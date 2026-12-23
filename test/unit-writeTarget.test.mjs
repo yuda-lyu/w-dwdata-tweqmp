@@ -6,9 +6,9 @@ import fakeFtpServer from './lib/fakeFtpServer.mjs'
 import genEqContent from './lib/genEqContent.mjs'
 
 
-//寫入、清空或刪除目標之路徑opt與刪除時機(規則R-WT; 主控2026-12-02裁定, dspec輸入參數之檢測機制 §4 K3「寫入或刪除目標之路徑opt比照」):
-//決定寫入、清空或刪除之目標夾之路徑鍵給了而無效(非字串、空字串、含NUL、讀取拋錯)即拒絕(固定訊息、V19、不回顯, 先於任何建夾、清空或寫檔), null與undefined視為未給而用預設;
-//timeToleranceRemove決定刪除時機, 亦為K3例外: 給了而無效即拒, 未給為0; opt本身給了而非一般物件(陣列、函數、字串、類別實例、已撤銷之Proxy等)即拒(V4, 本函數讀嚴格鍵)
+//寫入、清空或刪除目標之路徑opt與刪除任務之防抖時長(規則R-WT; dspec輸入參數之檢測機制 §4 K3「寫入或刪除目標之路徑opt比照」):
+//決定寫入、清空或刪除之目標夾之路徑鍵給了而無效(非字串、空字串、純空白、含NUL、讀取拋錯)即拒絕(固定訊息、V19、不回顯, 先於任何建夾、清空或寫檔), null與undefined視為未給而用預設;
+//timeToleranceRemove影響刪除任務, 亦為K3例外: 給了而無效即拒, 未給為0; opt本身給了而非一般物件(陣列、函數、字串、類別實例、已撤銷之Proxy等)即拒(V4, 本函數讀嚴格鍵)
 //本檔將行程之工作目錄切到沙盒內之cwd夾(預設資料夾落於其內, 結束時還原並刪除), 以其目錄樹之前後比對驗證「未動任何預設夾」
 describe('writeTarget', function() {
 
@@ -24,6 +24,7 @@ describe('writeTarget', function() {
 
     //msgs, 固定訊息(V19, 不含輸入值), 同wsemi之路徑檢查
     let msgEmpty = (name) => `invalid ${name}: must be a non-empty string`
+    let msgBlank = (name) => `invalid ${name}: must be a non-blank string`
     let msgNul = (name) => `invalid ${name}: must not contain a NUL character`
     let msgOpt = 'invalid opt: must be a readable object'
     let msgTol = 'invalid opt.timeToleranceRemove: must be a non-negative safe integer'
@@ -33,6 +34,8 @@ describe('writeTarget', function() {
         ['空字串', '', msgEmpty],
         ['非字串(數字)', 123, msgEmpty],
         ['非字串(包裝String物件)', Object('./x'), msgEmpty], //Object(字串)即包裝String物件
+        ['純空白(半形空格)', '  ', msgBlank], //經路徑解析為工作目錄下名稱為空白之資料夾
+        ['純空白(全形空格)', '\u{3000}', msgBlank],
         ['含NUL之字串', 'a\u0000b', msgNul],
     ]
 
@@ -133,10 +136,10 @@ describe('writeTarget', function() {
         fs.rmSync(root, { recursive: true, force: true })
     })
 
-    //規格(dspec §4 K3, 第660行): 寫入或刪除目標之路徑opt給了而無效即拒(固定訊息、V19、不回顯, 先於任何寫入或清除)
+    //規格(dspec §4 K3): 寫入或刪除目標之路徑opt給了而無效即拒(固定訊息、V19、不回顯, 先於任何寫入或清除)
     for (let key of keysFd) {
 
-        it(`opt.${key}給了而無效(空字串、非字串、含NUL)即拒絕(固定訊息、不回顯), 先於任何建夾、清空、下載與寫檔, 未退回預設夾`, async function() {
+        it(`opt.${key}給了而無效(空字串、非字串、純空白、含NUL)即拒絕(固定訊息、不回顯), 先於任何建夾、清空、下載與寫檔, 未退回預設夾亦未建立名稱為空白之資料夾`, async function() {
             seedCwd()
             let nx = `${root}/${key}_nx`
             try {
@@ -165,6 +168,37 @@ describe('writeTarget', function() {
                     nxCreated: false,
                     cwdSame: true,
                 })))
+            }
+            finally {
+                fs.rmSync(nx, { recursive: true, force: true })
+            }
+        })
+
+    }
+
+    //規格(sgud/rule/rulebook.md之R-WT-01): 純空白之資料夾路徑屬給了而無效, 不建立亦不清空任何資料夾; 未拒時指向工作目錄下名稱為空白之資料夾, 作fdDwStorageTemp者於使用預設funDownload時每輪被清空
+    //改前照值使用者只有fdDwStorageTemp、fdDwStorage、fdResult; 其餘5鍵原已由w-dwdata-builder以同一訊息拒絕, 但拒絕前已建立其他資料夾, 故各鍵另驗拒絕先於任何建夾(見上)
+    for (let [title, blank] of [['半形空格', '  '], ['全形空格', '\u{3000}']]) {
+
+        it(`純空白(${title})而工作目錄下已有同名之空白資料夾: 8個資料夾鍵皆拒絕, 不進入下載, 該夾之既有檔案不被清空或改動`, async function() {
+            let nx = `${root}/blank_nx`
+            try {
+                let seedBlank = () => {
+                    emptyCwd()
+                    fs.mkdirSync(`${dirCwd}/${blank}`)
+                    fs.writeFileSync(`${dirCwd}/${blank}/keep.txt`, 'keep-blank', 'utf8')
+                }
+                let want = [[`${blank}/`, null], [`${blank}/keep.txt`, 'keep-blank']]
+                let outs = []
+                for (let key of keysFd) {
+                    seedBlank()
+                    assert.strict.deepEqual(treeOf(dirCwd), want, '前提: 沙盒內須確有名稱為空白之資料夾')
+                    let { calls, funs } = mkCalls()
+                    let r = await tryRun({}, { ...optNxOf(nx), ...funs, [key]: blank })
+                    outs.push({ key, msg: r.msg, dl: calls.dl, nxCreated: fs.existsSync(nx), tree: treeOf(dirCwd) })
+                    fs.rmSync(nx, { recursive: true, force: true })
+                }
+                assert.strict.deepEqual(outs, keysFd.map((key) => ({ key, msg: msgBlank(`opt.${key}`), dl: 0, nxCreated: false, tree: want })))
             }
             finally {
                 fs.rmSync(nx, { recursive: true, force: true })
@@ -277,7 +311,8 @@ describe('writeTarget', function() {
     })
 
     //st.fdDownloadTemp為w-ftp寫入下載暫存檔之資料夾(寫入目標), 由w-dwdata-ftp於入口檢測; 本套件不讀st, 但不得於其拒絕前先建夾
-    for (let [title, bad, fn] of badValues) {
+    //純空白是否拒收由w-dwdata-ftp之版本決定(其自身測試驗之), 不列入本套件之案
+    for (let [title, bad, fn] of badValues.filter((v) => v[2] !== msgBlank)) {
 
         it(`st.fdDownloadTemp為${title}(使用預設下載函數)即拒絕, 先於本套件與其依賴之任何建夾與寫檔`, async function() {
             seedCwd()
@@ -302,7 +337,7 @@ describe('writeTarget', function() {
 
     }
 
-    //timeToleranceRemove: 決定刪除時機之K3例外, 給了而無效即拒(固定訊息、V19、不回顯, 先於任何檔案系統動作), 未給(undefined、null)為0, 有效值行為不變
+    //timeToleranceRemove: 影響刪除任務之K3例外, 給了而無效即拒(固定訊息、V19、不回顯, 先於任何檔案系統動作), 未給(undefined、null)為0, 有效值行為不變
     //觀察法(有效與未給): 防抖啟用時排程器於funRemove成功後寫刪除標記檔fdTagRemove/<id>, 該路徑為資料夾時寫入失敗, 該項列failed; 未啟用則不寫標記檔而成功
     let probeDebounce = async(tag, optExtra) => {
         let base = `${root}/tt_${tag}`

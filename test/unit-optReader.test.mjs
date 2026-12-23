@@ -4,7 +4,7 @@ import getOptReader from 'wsemi/src/getOptReader.mjs'
 
 
 //opt讀取之接線測試(規則R-WT-05): 本套件不自寫opt讀取器, WDwdataTweqmp之opt取值一律經wsemi公開之getOptReader(單一擁有者, 只讀一般物件之自有屬性、每鍵只取一次);
-//寫入、清空或刪除目標之資料夾鍵與timeToleranceRemove(K3例外)經rd.strict, 於進入下載流程前全數讀取檢測完成; 本套件不自行建立資料夾
+//寫入、清空或刪除目標之資料夾鍵經rd.strictPath、timeToleranceRemove(K3例外)經rd.strict, 於進入下載流程前全數讀取檢測完成; 本套件不自行建立資料夾
 //opt之行為(給了而無效即拒、未給取預設、非一般物件即拒)由unit-writeTarget.test.mjs以行為驗證, 本檔釘住接線與不自寫
 describe('optReader', function() {
 
@@ -70,9 +70,8 @@ describe('optReader', function() {
         assert.ok(!reOld.test(code), 'WDwdataTweqmp不得再以lodash get、isestr、isp0int、cdbl讀取opt')
     })
 
-    it('接線: WDwdataTweqmp匯入wsemi getOptReader與chkPath, 以tag(w-dwdata-tweqmp WDwdataTweqmp)呼叫恰1處; srLog、useShowLog與funDownload等不檢測之鍵皆經rd.read', function() {
+    it('接線: WDwdataTweqmp匯入wsemi getOptReader, 以tag(w-dwdata-tweqmp WDwdataTweqmp)呼叫恰1處; srLog、useShowLog與funDownload等不檢測之鍵皆經rd.read', function() {
         assert.ok(/import getOptReader from 'wsemi\/src\/getOptReader\.mjs'/.test(code), '須匯入wsemi getOptReader')
-        assert.ok(/import chkPath from 'wsemi\/src\/chkPath\.mjs'/.test(code), '須匯入wsemi chkPath')
         let n = [...code.matchAll(/getOptReader\('w-dwdata-tweqmp WDwdataTweqmp', opt\)/g)].length
         assert.ok(n === 1, `須以getOptReader('w-dwdata-tweqmp WDwdataTweqmp', opt)取讀取函數恰1處(實際${n})`)
         for (let k of ['srLog', 'useShowLog', 'funDownload', 'funGetCurrent', 'funAdd', 'funModify', 'funRemove']) {
@@ -81,9 +80,9 @@ describe('optReader', function() {
         }
     })
 
-    it('接線: 8個資料夾鍵(寫入、清空或刪除目標)各經rdFd(rd.strict加wsemi chkPath)讀取恰1處, 不以rd(寬鬆讀取)與rd.read讀取', function() {
-        assert.ok(/\brd\.strict\(key, def, \(v\) => typeof v === 'string', 'a non-empty string'\)/.test(code), 'rdFd須以rd.strict讀取')
-        assert.ok(/\bchkPath\(fd, `opt\.\$\{key\}`\)/.test(code), 'rdFd須以chkPath檢測(空字串、含NUL)')
+    it('接線: 8個資料夾鍵(寫入、清空或刪除目標)各經rdFd(rd.strictPath, 拒純空白)讀取恰1處, 不以rd(寬鬆讀取)與rd.read讀取', function() {
+        assert.ok(/\brd\.strictPath\(key, def, \{ nonBlank: true \}\)/.test(code), 'rdFd須以rd.strictPath讀取並檢測(空字串、純空白、含NUL)')
+        assert.ok(!/\bchkPath\b/.test(code), '路徑檢測皆經rd.strictPath, 不另自行檢測')
         for (let k of keysFd) {
             let n = [...code.matchAll(new RegExp(`\\brdFd\\('${k}',`, 'g'))].length
             assert.ok(n === 1, `${k}須經rdFd讀取恰1處(實際${n})`)

@@ -16,6 +16,7 @@ describe('passThrough', function() {
 
     //msgs, 固定訊息(V19, 不含輸入值)
     let msgEmpty = (name) => `invalid ${name}: must be a non-empty string`
+    let msgBlank = (name) => `invalid ${name}: must be a non-blank string`
     let msgNul = (name) => `invalid ${name}: must not contain a NUL character`
     let msgOpt = 'invalid opt: must be a readable object'
     let msgTol = 'invalid opt.timeToleranceRemove: must be a non-negative safe integer'
@@ -64,9 +65,9 @@ describe('passThrough', function() {
 
     //本套件自己之檢測: 不倚賴WDwdataFtp之同形檢測, 拒絕時WDwdataFtp完全不被呼叫
     for (let key of keysFd) {
-        it(`opt.${key}給了而無效(空字串、非字串、含NUL、包裝String物件、存取器拋錯)即拒絕且不呼叫WDwdataFtp`, async function() {
+        it(`opt.${key}給了而無效(空字串、非字串、純空白、含NUL、包裝String物件、存取器拋錯)即拒絕且不呼叫WDwdataFtp`, async function() {
             let outs = []
-            for (let [title, bad] of [['空字串', ''], ['數字', 123], ['包裝String物件', Object('./x')], ['含NUL', 'a\u0000b']]) {
+            for (let [title, bad] of [['空字串', ''], ['數字', 123], ['包裝String物件', Object('./x')], ['半形空格', '  '], ['定位字元', '\t'], ['全形空格', '\u{3000}'], ['含NUL', 'a\u0000b']]) {
                 let r = await call({}, { [key]: bad })
                 outs.push({ title, msg: r.msg, n: r.calls.length })
             }
@@ -84,6 +85,9 @@ describe('passThrough', function() {
                 { title: '空字串', msg: msgEmpty(`opt.${key}`), n: 0 },
                 { title: '數字', msg: msgEmpty(`opt.${key}`), n: 0 },
                 { title: '包裝String物件', msg: msgEmpty(`opt.${key}`), n: 0 },
+                { title: '半形空格', msg: msgBlank(`opt.${key}`), n: 0 },
+                { title: '定位字元', msg: msgBlank(`opt.${key}`), n: 0 },
+                { title: '全形空格', msg: msgBlank(`opt.${key}`), n: 0 },
                 { title: '含NUL', msg: msgNul(`opt.${key}`), n: 0 },
                 { title: '存取器拋錯', msg: msgEmpty(`opt.${key}`), n: 0 },
             ])
@@ -111,7 +115,7 @@ describe('passThrough', function() {
         let funs = { funDownload: async() => [], funGetCurrent: async() => [], funAdd: async() => {}, funModify: async() => {}, funRemove: async() => {} }
         let fds = {}
         keysFd.forEach((k, i) => {
-            fds[k] = i % 2 === 0 ? `./d/${k}` : `C:/x/${k}` //相對與絕對路徑皆原樣
+            fds[k] = i % 2 === 0 ? ` ./ d d/${k} ` : `C:/x/${k}` //相對與絕對路徑皆原樣; 含空白而非純空白者(含整串首尾帶空白者)為有效路徑, 不修剪
         })
         let outs = []
         for (let v of [60000, '60000', ' 60000 ', 2 ** 31, Number.MAX_SAFE_INTEGER, '9007199254740991', 0, -0, '0', '-0']) {

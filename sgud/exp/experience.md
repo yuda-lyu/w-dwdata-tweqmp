@@ -45,6 +45,7 @@
 - w-dwdata-ftp 1.1.63 對 8 個資料夾鍵與 `timeToleranceRemove` 自己再檢測一次(同判準同訊息),故本套件之檢測移除或放寬時,只看最終結果之行為測試仍全綠(本輪實測單點變異中,拿掉 `chkPath`、拿掉 `min: 0`、不轉值各被行為測試放過,只被接線測試攔下).要驗「本套件自己先拒」「轉傳值為數值」「檢查之值即使用之值」,須在與 w-dwdata-ftp 之接縫比對:`test/unit-passThrough.test.mjs` 以 `module.registerHooks` 之 `resolve` 掛鉤,對以查詢字串區別之獨立模組實例(動態匯入 `../src/WDwdataTweqmp.mjs?stubFtp=…`,掛鉤只在 `context.parentURL` 含該查詢字串時換)把 `w-dwdata-ftp/src/WDwdataFtp.mjs` 換成記錄用替身(`test/lib/stubWDwdataFtp.mjs`,記錄存於 `globalThis`),不影響同行程中其他測試檔載入之真實模組;`after` 須 `deregister`.
 - 修前版對「有效輸入」之轉傳值可直接以同一測試檔對修前 `src` 之鏡像根比對(鏡像根置於本套件 `tmp/` 之下可向上解析本套件之 `node_modules`,不複製、不建連結),作有效輸入行為不變之接縫對拍.
 - `rd.strict` 遇非一般物件之 `opt` 一律拋,故只要有一個嚴格鍵,`opt` 非一般物件即被拒;驗此行為之案須讓全部嚴格讀取(8 鍵與 `timeToleranceRemove`)改寬鬆之變異才轉紅,單一鍵之變異殺不到它.
+- 純空白之路徑不等於空字串:Node 於 Windows 能真的建出名稱為空白之資料夾(實跑),只測空字串看不出;以沙盒工作目錄預置同名空白夾與哨兵檔,才驗得到「沒有清空」.`st.fdDownloadTemp` 之純空白由 w-dwdata-ftp 判定,故本套件之案不含此值,免得案之紅綠取決於所裝之依賴版本.
 - 本套件原於建構期自建與 w-dwdata-ftp 同一組之 7 個資料夾(逐鍵讀取後即建),於是 `st.fdDownloadTemp` 無效而由 w-dwdata-ftp 拒絕時,本套件已先建夾;建立交由 w-dwdata-ftp(其全部檢測通過後才建)後,「拒絕先於任何建夾」才對全部輸入成立.
 - 增量模式下自給 `funDownload` 時,w-dwdata-ftp 不把下載檔搬入 `fdDwStorage`(其 README 同語),測試不以 `fdDwStorage` 之內容判定自給下載之結果.
 - 以預設下載函數而 `st` 指向關閉之埠(如 `127.0.0.1:1`)可在數十毫秒內得到連線被拒之本輪取消(`msgCancel` 為 `error at proc-callfun-download`),供「不自給 `funDownload`」之案快速結束,不需起假伺服器.

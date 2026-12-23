@@ -11,6 +11,7 @@ import genEqContent from './lib/genEqContent.mjs'
 
 //規格(sgud/rule/rulebook.md之R-ID): 預設funRemove、funAdd、funModify以主鍵值組結果路徑前, 要求主鍵值字串化後為單一名稱(非空、非'.'與'..'、不含'/'、反斜線與NUL; Windows上亦不含冒號、< > " | ? * 與控制字元U+0001至U+001F; 判定為wsemi之isFileName, 平台依執行環境), 且組出之路徑嚴格位於fdResult內(wsemi之isPathInside);
 //不符者該項列failed(固定訊息, 不回顯主鍵值)、不碰任何檔案、不取消本輪(其他項照常處理); 符合者照常處理
+//例外: 主鍵值不是非空字串或有限數字(如''、null、undefined、NaN)者, 於比對階段取消該輪(w-data-scheduler之行為), 不列入failed, 三個處理函數皆不被呼叫
 //以自訂funDownload與funGetCurrent指定主鍵值, 不連任何服務; 結果資料夾置於深層, 其周圍放置旁檔, 比對整棵夾具快照
 describe('itemId', function() {
 
@@ -180,6 +181,64 @@ describe('itemId', function() {
         })
         chkAllFail(r, 'remove', idsBad, msgName)
         assert.strict.deepEqual(snap(env.fdOuter), before)
+    })
+
+    //非空字串或有限數字以外之主鍵值不進入逐項處理: 任一清單含此項即取消該輪, 同輪之一般項亦不處理(JSDoc與README所載之例外)
+    for (let [title, get] of [
+        ['本次下載清單', (id) => ({ cur: [keeper], att: [keeper, { id, hash: 'new' }, { id: 'n1', hash: 'new' }] })],
+        ['既有清單', (id) => ({ cur: [keeper, { id, hash: 'old' }], att: [keeper, { id: 'n1', hash: 'new' }] })],
+    ]) {
+        it(`test itemId: ${title}含主鍵值不是非空字串或有限數字(空字串、null、undefined、NaN)之項時, 於比對階段取消該輪, 不列failed、不處理同輪之一般項、不碰任何檔案`, async function() {
+            let outs = []
+            let wants = []
+            for (let [name, id] of [['空字串', ''], ['null', null], ['undefined', undefined], ['NaN', NaN]]) {
+                let env = initEnv(`invalid_${title === '本次下載清單' ? 'att' : 'cur'}`)
+                let before = snap(env.fdOuter)
+                let r = await run(env, { ...get(id), srcs: [['n1', cOf(1, 1)]] })
+                outs.push({
+                    name,
+                    res: r.res,
+                    files: snap(env.fdOuter),
+                    current: fs.readdirSync(env.fds.fdDwCurrent),
+                    storage: fs.readdirSync(env.fds.fdDwStorage),
+                })
+                wants.push({
+                    name,
+                    res: {
+                        success: { add: [], modify: [], remove: [] },
+                        failed: [],
+                        msgCancel: 'error at proc-compare', //proc-compare即比對階段
+                    },
+                    files: before,
+                    current: [], //不更新
+                    storage: [], //不更新
+                })
+            }
+            assert.strict.deepEqual(outs, wants)
+        })
+    }
+
+    //對照: 有限數字不屬例外, 以其字串為名稱照常處理
+    it('test itemId: 主鍵值為有限數字(0、1.5)之項不取消該輪, 以其字串為名稱照常新增', async function() {
+        let env = initEnv('number')
+        let before = snap(env.fds.fdResult)
+        let r = await run(env, {
+            cur: [keeper],
+            att: [keeper, ...toItems([0, 1.5], 'new')],
+            srcs: [['0', cOf(1, 1)], ['1.5', cOf(2, 1)]],
+        })
+        assert.strict.deepEqual({ ...r.res, success: { ...r.res.success, add: _.sortBy(r.res.success.add) } }, {
+            success: { add: [0, 1.5], modify: [], remove: [] },
+            failed: [],
+            msgCancel: '',
+        })
+        let after = { ...before }
+        for (let [id, i] of [['0', 1], ['1.5', 2]]) {
+            let eq = parseData(cOf(i, 1))
+            after[id] = '<dir>'
+            after[`${id}/${eq.id}.json`] = JSON.stringify(eq)
+        }
+        assert.strict.deepEqual(snap(env.fds.fdResult), after)
     })
 
     //含冒號之主鍵值於三種模式各自一案, 使任一模式之缺陷各自可見
