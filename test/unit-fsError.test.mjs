@@ -285,10 +285,10 @@ describe('fsError', function() {
         return [{ id, mode, event: evNames[mode].event, msg: evNames[mode].msgFail }]
     }
 
-    //evsItemFail, 單項失敗時預期之紀錄: 該項之error紀錄(訊息為固定詞彙)與1筆warn彙總紀錄
-    let evsItemFail = (mode, id, msg) => {
+    //evsItemFail, 單項失敗時預期之紀錄: 該項之error紀錄(訊息為固定詞彙; code為造成該失敗之系統錯誤碼, 未給即原錯誤無代碼而紀錄不得有code欄位)與1筆warn彙總紀錄(不帶code)
+    let evsItemFail = (mode, id, msg, code) => {
         return [
-            { type: 'error', event: evNames[mode].event, id, msg },
+            { type: 'error', event: evNames[mode].event, id, ...(code === undefined ? {} : { code }), msg },
             { type: 'warn', event: 'fail-items-stage-main', numFail: 1, items: failedOf(mode, id), msg: 'some items failed' },
         ]
     }
@@ -362,7 +362,7 @@ describe('fsError', function() {
         let r1 = await runCapture(env)
         assert.strict.deepEqual(m.hit(), 1)
         assert.strict.deepEqual(r1.res, resOf({ failed: failedOf('add', fnA) }))
-        assert.strict.deepEqual(r1.evs, evsItemFail('add', fnA, 'failed to create result folder'))
+        assert.strict.deepEqual(r1.evs, evsItemFail('add', fnA, 'failed to create result folder', 'EPERM'))
         assert.strict.deepEqual(r1.current, {})
         assert.strict.deepEqual(r1.errs.map(pickErr), [{ msg: 'failed to create result folder', code: 'EPERM', cause: undefined, keys: ['code'] }])
         let s = util.inspect(r1.errs[0])
@@ -383,7 +383,7 @@ describe('fsError', function() {
         let r1 = await runCapture(env)
         assert.ok(m.hit() >= 1, '替身須實際被呼叫')
         assert.strict.deepEqual(r1.res, resOf({ failed: failedOf('add', fnA) }))
-        assert.strict.deepEqual(r1.evs, evsItemFail('add', fnA, 'failed to remove old result files'))
+        assert.strict.deepEqual(r1.evs, evsItemFail('add', fnA, 'failed to remove old result files', 'EPERM'))
         assert.strict.deepEqual(r1.current, {})
         //新結果已寫入(先寫後清), 殘留檔仍在
         assert.strict.deepEqual(r1.result, { [`${fnA}/stale.json`]: 'stale', ...getRes({ [fnA]: cA1 }) })
@@ -413,7 +413,7 @@ describe('fsError', function() {
             let r1 = await runCapture(env)
             assert.strict.deepEqual([c.tag, m.hit()], [c.tag, 1])
             assert.strict.deepEqual(r1.res, resOf({ failed: failedOf('add', fnA) }))
-            assert.strict.deepEqual(r1.evs, evsItemFail('add', fnA, 'failed to remove old result files'))
+            assert.strict.deepEqual(r1.evs, evsItemFail('add', fnA, 'failed to remove old result files', 'EPERM'))
             assert.strict.deepEqual(r1.errs.map(pickErr), [{ msg: 'failed to remove old result files', code: 'EPERM', cause: undefined, keys: ['code'] }])
             m.restore()
 
@@ -433,7 +433,7 @@ describe('fsError', function() {
         let r1 = await runCapture(env)
         assert.strict.deepEqual(m.hit(), 1)
         assert.strict.deepEqual(r1.res, resOf({ failed: failedOf('add', fnA) }))
-        assert.strict.deepEqual(r1.evs, evsItemFail('add', fnA, 'failed to write result file'))
+        assert.strict.deepEqual(r1.evs, evsItemFail('add', fnA, 'failed to write result file', 'ENOSPC'))
         assert.strict.deepEqual(r1.current, {})
         assert.strict.deepEqual(r1.storage, {})
         assert.strict.deepEqual(r1.result, { [`${fnA}/19990101000000.json`]: 'old' })
@@ -496,7 +496,7 @@ describe('fsError', function() {
         let r1 = await runCapture(env)
         assert.strict.deepEqual(m.hit(), 1)
         assert.strict.deepEqual(r1.res, resOf({ modify: [fnB], failed: failedOf('modify', fnA) }))
-        assert.strict.deepEqual(r1.evs, evsItemFail('modify', fnA, 'failed to write result file'))
+        assert.strict.deepEqual(r1.evs, evsItemFail('modify', fnA, 'failed to write result file', 'ENOSPC'))
         assert.strict.deepEqual(r1.current, getCur({ [fnA]: cA1, [fnB]: cB2 }))
         assert.strict.deepEqual(r1.storage, { [fnA]: cA1, [fnB]: cB2 })
         assert.strict.deepEqual(r1.result, getRes({ [fnA]: cA1, [fnB]: cB2 })) //不留半份檔與暫存檔
@@ -544,7 +544,7 @@ describe('fsError', function() {
         let r1 = await runCapture(env)
         assert.ok(m.hit() >= 1, '替身須實際被呼叫')
         assert.strict.deepEqual(r1.res, resOf({ failed: failedOf('modify', fnA) }))
-        assert.strict.deepEqual(r1.evs, evsItemFail('modify', fnA, 'failed to write result file'))
+        assert.strict.deepEqual(r1.evs, evsItemFail('modify', fnA, 'failed to write result file', 'EBUSY'))
         assert.strict.deepEqual(r1.current, getCur({ [fnA]: cA1 }))
         assert.strict.deepEqual(r1.result, getRes({ [fnA]: cA1 }))
         assert.strict.deepEqual(r1.errs.map(pickErr), [{ msg: 'failed to write result file', code: 'EBUSY', cause: undefined, keys: ['code'] }])
@@ -591,7 +591,7 @@ describe('fsError', function() {
         let r1 = await run(env)
         assert.strict.deepEqual(m.hit(), 1)
         assert.strict.deepEqual(r1.res, resOf({ failed: failedOf('modify', fnA) }))
-        assert.strict.deepEqual(r1.evs, evsItemFail('modify', fnA, 'failed to create result folder'))
+        assert.strict.deepEqual(r1.evs, evsItemFail('modify', fnA, 'failed to create result folder', 'EPERM'))
         assert.strict.deepEqual(r1.current, getCur({ [fnA]: cA1 }))
 
         let r2 = await run(env)
@@ -609,7 +609,7 @@ describe('fsError', function() {
         let r1 = await runCapture(env)
         assert.ok(m.hit() >= 1, '替身須實際被呼叫')
         assert.strict.deepEqual(r1.res, resOf({ failed: failedOf('modify', fnA) }))
-        assert.strict.deepEqual(r1.evs, evsItemFail('modify', fnA, 'failed to remove old result files'))
+        assert.strict.deepEqual(r1.evs, evsItemFail('modify', fnA, 'failed to remove old result files', 'EBUSY'))
         assert.strict.deepEqual(r1.current, getCur({ [fnA]: cA1 }))
         assert.strict.deepEqual(r1.result, { ...getRes({ [fnA]: cA1 }), ...getRes({ [fnA]: cA2 }) })
         assert.strict.deepEqual(r1.errs.map(pickErr), [{ msg: 'failed to remove old result files', code: 'EBUSY', cause: undefined, keys: ['code'] }])
@@ -661,10 +661,10 @@ describe('fsError', function() {
         return { [idGhost]: 'ghost', ...getCur({ [fnA]: cA1 }) }
     }
 
-    //chkRemoveFail, 預設funRemove失敗之一輪: 該項列failed且不自fdDwCurrent移除
-    let chkRemoveFail = (r) => {
+    //chkRemoveFail, 預設funRemove失敗之一輪: 該項列failed且不自fdDwCurrent移除; code同evsItemFail
+    let chkRemoveFail = (r, code) => {
         assert.strict.deepEqual(r.res, resOf({ add: [fnA], failed: failedOf('remove', idGhost) }))
-        assert.strict.deepEqual(r.evs, evsItemFail('remove', idGhost, 'failed to delete result folder'))
+        assert.strict.deepEqual(r.evs, evsItemFail('remove', idGhost, 'failed to delete result folder', code))
         assert.strict.deepEqual(r.current, curGhost())
     }
 
@@ -682,7 +682,7 @@ describe('fsError', function() {
 
         let r1 = await runCapture(env, opt)
         assert.ok(m.hit() >= 1, '替身須實際被呼叫')
-        chkRemoveFail(r1)
+        chkRemoveFail(r1, 'EPERM')
         assert.strict.deepEqual(walk(fp), { 'keep.txt': 'keep' })
         assert.strict.deepEqual(r1.errs.map(pickErr), [{ msg: 'failed to delete result folder', code: 'EPERM', cause: undefined, keys: ['code'] }])
 
@@ -765,7 +765,7 @@ describe('fsError', function() {
 
         let r1 = await runCapture(env, opt)
         assert.strict.deepEqual(m.hit(), 1)
-        chkRemoveFail(r1)
+        chkRemoveFail(r1, 'EPERM')
         assert.strict.deepEqual(r1.errs.map(pickErr), [{ msg: 'failed to delete result folder', code: 'EPERM', cause: undefined, keys: ['code'] }])
         assert.strict.deepEqual(walk(fp), { 'keep.txt': 'keep' })
     })
@@ -784,7 +784,7 @@ describe('fsError', function() {
         let r1 = await runCapture(env)
         assert.strict.deepEqual(m.hit(), 1)
         assert.strict.deepEqual(r1.res, resOf({ failed: failedOf('add', fnA) }))
-        assert.strict.deepEqual(r1.evs, evsItemFail('add', fnA, 'failed to remove old result files'))
+        assert.strict.deepEqual(r1.evs, evsItemFail('add', fnA, 'failed to remove old result files', 'EPERM'))
         assert.strict.deepEqual(r1.errs.map(pickErr), [{ msg: 'failed to remove old result files', code: 'EPERM', cause: undefined, keys: ['code'] }])
         assert.strict.deepEqual(fs.readFileSync(`${fd}/sub/x.txt`, 'utf8'), 'x')
         m.restore()
@@ -802,7 +802,7 @@ describe('fsError', function() {
 
         let r1 = await runCapture(env, opt)
         assert.strict.deepEqual(m.hit(), 1)
-        chkRemoveFail(r1)
+        chkRemoveFail(r1, 'EPERM')
         assert.strict.deepEqual(r1.errs.map(pickErr), [{ msg: 'failed to delete result folder', code: 'EPERM', cause: undefined, keys: ['code'] }])
         assert.strict.deepEqual(walk(fp), { 'keep.txt': 'keep' })
         m.restore()
@@ -857,7 +857,7 @@ describe('fsError', function() {
 
                 let r1 = await runCapture(env, opt, d.onChange)
                 assert.ok(d.hit() >= 1, `[${tag}] 替身須實際被呼叫`)
-                chkRemoveFail(r1)
+                chkRemoveFail(r1, 'EPERM')
                 assert.strict.deepEqual([tag, r1.errs.map(pickErr)], [tag, errOf('failed to delete result folder')])
                 assert.strict.deepEqual([tag, walk(fp)], [tag, { 'keep.txt': 'keep' }])
 
@@ -923,7 +923,7 @@ describe('fsError', function() {
             let r1 = await runCapture(env, {}, d.onChange)
             assert.ok(d.hit() >= 1, `[${tag}] 替身須實際被呼叫`)
             assert.strict.deepEqual([tag, r1.res], [tag, resOf({ failed: failedOf('add', fnA) })])
-            assert.strict.deepEqual([tag, r1.evs], [tag, evsItemFail('add', fnA, 'failed to create result folder')])
+            assert.strict.deepEqual([tag, r1.evs], [tag, evsItemFail('add', fnA, 'failed to create result folder', 'EPERM')])
             assert.strict.deepEqual([tag, r1.errs.map(pickErr)], [tag, errOf('failed to create result folder')])
             assert.strict.deepEqual([tag, r1.result, r1.current], [tag, {}, {}])
 
@@ -1044,7 +1044,7 @@ describe('fsError', function() {
         let r1 = await runCapture(env, opt, d.onChange)
         assert.ok(d.hit() >= 1, '替身須實際被呼叫')
         assert.strict.deepEqual(r1.res, resOf({ add: [fnA], failed: failedOf('remove', idGhost) }))
-        assert.strict.deepEqual(r1.evs, evsItemFail('remove', idGhost, 'failed to check the data file in fdDwStorage'))
+        assert.strict.deepEqual(r1.evs, evsItemFail('remove', idGhost, 'failed to check the data file in fdDwStorage', 'EPERM'))
         assert.strict.deepEqual(r1.errs.map(pickErr), errOf('failed to check the data file in fdDwStorage'))
         assert.strict.deepEqual(walk(fp), { 'keep.txt': 'keep' })
 
@@ -1274,7 +1274,7 @@ describe('fsError', function() {
         let r1 = await runCapture(env)
         assert.strict.deepEqual(m.hit(), 1)
         assert.strict.deepEqual(r1.res, resOf({ failed: failedOf('add', fnA) }))
-        assert.strict.deepEqual(r1.evs, evsItemFail('add', fnA, 'failed to remove old result files'))
+        assert.strict.deepEqual(r1.evs, evsItemFail('add', fnA, 'failed to remove old result files', 'EPERM'))
         assert.strict.deepEqual(r1.errs.map(pickErr), [{ msg: 'failed to remove old result files', code: 'EPERM', cause: undefined, keys: ['code'] }])
         assert.ok(isMountLink(`${fd}/mnt`), '連結須保留')
         assert.strict.deepEqual(walk(fdTgt), { 'keep.txt': 'keep' })
