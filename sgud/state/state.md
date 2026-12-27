@@ -33,7 +33,7 @@
 - **測試**:`test/unit-fsError.test.mjs`(本機假 FTP 伺服器;真實檔案系統狀況與 `fs` 替身製造失敗;掛載點型目錄連結案僅 Windows,建立方法 `test/lib/mountLink.mjs`)、`test/unit-itemId.test.mjs`.Windows 無建立符號連結權限時,檔案符號連結之 1 案略過(目錄連結與懸空連結案以 junction 涵蓋).測試期望已隨 w-data-scheduler 新版更新:晚於 1.0.104 之版本其 `error` 事件帶原錯誤之 `code`,期望值依造成該失敗之系統錯誤碼寫明(無代碼者不得有此欄);以 1.0.104 執行時 `unit-fsError` 16 案為紅.
 - **已知缺口(未修)**:
   - 建構期之 7 處 `fsCreateFolder` 不看回傳(2026-12-02 起由 w-dwdata-ftp 執行,本套件原有之同形建立已移除,見 R-WT-04).各資料夾位置被檔案占用時:`fdDwStorageTemp`、`fdDwStorage`、`fdDwAttime` 於下載階段取消本輪;`fdDwCurrent` 於結束階段記 error、項目每輪重做;`fdResult` 逐項列 `failed`;`fdTagRemove` 僅刪除防抖啟用時使用(未啟用者無作用);`fdTaskCpActualSrc`、`fdTaskCpSrc` 於建構時 reject(R-FSE-06).
-  - wsemi(1.9.106)之 `fsTreeFolder` 於列舉中途取不到資料夾狀態時回空清單而不拋錯,w-dwdata-ftp 之預設下載與取現況皆用之:列舉 `fdDwStorage` 時之一次性失敗,於刪除端由 R-FSE-08 擋下(該項列 `failed`);取現況端讀成空時,未下載到之舊項被視為新增而因下載暫存區無檔列 `failed`(下輪起因「無差異」不再處理,舊結果不受影響).根治須改上游.
+  - wsemi 1.9.106 之 `fsTreeFolder` 於列舉中途取不到資料夾狀態時回空清單而不拋錯(現行依賴版已改為拋錯,1.9.128 起帶系統錯誤碼;R-FSE-08 留作防護),w-dwdata-ftp 之預設下載與取現況皆用之:列舉 `fdDwStorage` 時之一次性失敗,於刪除端由 R-FSE-08 擋下(該項列 `failed`);取現況端讀成空時,未下載到之舊項被視為新增而因下載暫存區無檔列 `failed`(下輪起因「無差異」不再處理,舊結果不受影響).根治須改上游.
   - 預設 `funDownload`(w-dwdata-ftp 1.1.55):遠端檔名不合名稱檢查者(含 Windows 建不出之字元)不下載,只記 `srLog.error`;有其他檔成功時該類檔不列入本輪結果之 `failed`,全部被拒時本輪取消(屬 w-dwdata-ftp 之設計).
 
 ## 寫入目標之路徑、刪除任務之防抖時長與 opt 讀取(`WDwdataTweqmp`)
@@ -46,6 +46,7 @@
 
 ## 最近一次驗證
 
+- 2026-12-26(配合 wsemi 1.9.128 之錯誤代碼):晚於 1.1.89;`src` 只改註解與 JSDoc;任務紀錄資料夾 4 案之期望加 `code`(`ENOTDIR`、`EISDIR`),新增保留裝置名與尾端點／空白主鍵 1 案(僅 Windows);wsemi 1.9.128 之下全套 192 案:191 通過、1 略過(檔案符號連結案)、0 失敗;較舊之 wsemi 下此 5 案為紅;非 Windows 實機未跑.
 - 2026-12-24(純空白之資料夾路徑即拒;主鍵值例外與防抖之文件更正):基準版本 1.1.86;依賴 wsemi 1.9.125、w-dwdata-ftp 1.1.87、w-dwdata-builder 1.1.73、w-data-scheduler 1.0.104;Windows;只跑受影響之測試檔(未跑全套):`unit-writeTarget` 24、`unit-optReader` 8、`unit-passThrough` 14、`unit-itemId` 17,皆 0 失敗;四檔對改前之 `src` 為 44 通過、19 失敗(純空白 18 案、接線 1 案);單點改回:修剪資料夾路徑,`unit-passThrough`「有效輸入之轉傳值」轉紅;非 Windows 實機未跑.
 - 2026-12-07(取狀態失敗之判定,配合 wsemi 1.9.105 起 `fsIsFolder` 不再拋錯):基準版本 1.1.69(`package.json` 未改);依賴 wsemi 1.9.106、w-dwdata-ftp 1.1.70、w-dwdata-builder 1.1.60、w-data-scheduler 1.0.91;Node 24、Windows;全套 186 案:185 通過、1 略過(檔案符號連結案)、0 失敗(連跑 3 次與另一工作目錄之複本 1 次皆同;改前 171 案:168／1／2;新增 15 案,其中 9 案改前紅、6 案為行為保持案);單點變異 103 項:殺 102(其中 1 項於補案後)、1 項行為等價(取狀態包裝不重拋時 wsemi 之判定同樣回 false);非 Windows 實機未跑;詳見該輪修正報告.
 - 2026-12-04(時區換算改用 `timeTZ2offset`):基準版本 1.1.64(`package.json` 僅 wsemi 升版);依賴 wsemi 1.9.98、w-dwdata-ftp 1.1.66;Node 24、Windows;全套 171 案:170 通過、1 略過(檔案符號連結案)、0 失敗(改前 169 案:168／1／0;新增接線案 2);舊版(wsemi 1.9.97+改前 `src`)對新版於 5 個主機時區,轉換 614921 筆輸入與 24007 份完整內容之 `checkData`／`parseData` 輸出 0 處不同;單點變異 18 項全殺(其中 5 項只有接線案能抓);發布包(另於副本建 dist)裝於乾淨資料夾,4 個主機時區匯出與全流程通過;非 Windows 實機與瀏覽器未跑(本套件為 Node 端下載工具);詳見該輪修正報告.

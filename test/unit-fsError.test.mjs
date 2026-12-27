@@ -1317,6 +1317,7 @@ describe('fsError', function() {
     //占用任務紀錄資料夾之兩種樣式: 資料夾位置為檔案, 或其紀錄檔fpHash.json位置為資料夾
     let byFile = {
         desc: '位置被檔案占用',
+        code: 'ENOTDIR',
         occupy: (fd) => {
             fs.rmSync(fd, { recursive: true })
             fs.writeFileSync(fd, 'occupied', 'utf8')
@@ -1330,6 +1331,7 @@ describe('fsError', function() {
     }
     let byRecord = {
         desc: '紀錄檔位置為資料夾',
+        code: 'EISDIR',
         occupy: (fd) => {
             fs.rmSync(`${fd}/fpHash.json`)
             fs.mkdirSync(`${fd}/fpHash.json`)
@@ -1376,8 +1378,8 @@ describe('fsError', function() {
                 await new Promise((resolve) => ev.on('end', resolve))
                 return 'resolved'
             }, pickErr)
-            //訊息為固定字樣(不含路徑), 錯誤物件無代碼、cause與其他自有屬性
-            assert.strict.deepEqual(r1, { msg: `invalid ${c.k}: can not be created or used as a folder`, code: undefined, cause: undefined, keys: [] })
+            //訊息為固定字樣(不含路徑), 代碼為wsemi所給之狀態不合代碼, 錯誤物件無cause與其他自有屬性
+            assert.strict.deepEqual(r1, { msg: `invalid ${c.k}: can not be created or used as a folder`, code: c.code, cause: undefined, keys: ['code'] })
 
             //未建立事件流程: 偵測流程若已建立, 會於回傳後約1ms起紀錄與下載, 此處以短觀察窗確認皆未發生
             await w.delay(200)

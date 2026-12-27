@@ -218,6 +218,57 @@ describe('itemId', function() {
         })
     }
 
+    //R-ID-01: 保留裝置名與以點、空白結尾者不由名稱檢查拒收; 其結果資料夾由wsemi 1.9.128起之建立類函數拒絕(無code), 舊版所留者仍可由預設funRemove刪除
+    it('test itemId: Windows上主鍵值為保留裝置名或以點、空白結尾時, 預設funAdd與funModify使該項列failed而既有結果不變, 預設funRemove仍可刪除舊有之結果資料夾, 他項照常', async function() {
+        if (process.platform !== 'win32') {
+            this.skip() //其他平台為一般名稱
+        }
+        let ids = ['CON', 'x.', 'y ']
+        let env = initEnv('oddName')
+        let idsAll = [...ids, 'con.a']
+        let att = (hash) => [keeper, ...toItems(idsAll, hash)]
+        let run2 = async(cur, ver) => {
+            let r = await run(env, { cur, att: att(`v${ver}`), srcs: idsAll.map((id, i) => [id, cOf(i, ver)]) })
+            return {
+                success: r.res.success,
+                msgCancel: r.res.msgCancel,
+                failed: _.map(_.sortBy(r.res.failed, 'id'), (v) => [v.mode, v.id]),
+                errs: _.map(_.sortBy(r.evs.filter((v) => v.type === 'error'), 'id'), (v) => _.omit(v, ['type', 'event'])),
+            }
+        }
+        let fdResult = env.fds.fdResult
+
+        let r1 = await run2([keeper], 1)
+        assert.strict.deepEqual(r1, {
+            success: { add: ['con.a'], modify: [], remove: [] },
+            msgCancel: '',
+            failed: ids.map((id) => ['add', id]),
+            errs: ids.map((id) => ({ id, msg: 'failed to create result folder' })),
+        })
+        assert.strict.deepEqual(fs.readdirSync(fdResult).sort(), ['con.a', 'keep', 's3.txt'])
+
+        //舊版所產生之結果
+        ids.forEach((id, i) => {
+            fs.mkdirSync(`${fdResult}/${id}`)
+            fs.writeFileSync(`${fdResult}/${id}/old.json`, `old ${i}`, 'utf8')
+        })
+        let r2 = await run2(att('v1'), 2)
+        assert.strict.deepEqual(r2, {
+            success: { add: [], modify: ['con.a'], remove: [] },
+            msgCancel: '',
+            failed: ids.map((id) => ['modify', id]),
+            errs: ids.map((id) => ({ id, msg: 'failed to write result file' })),
+        })
+        ids.forEach((id, i) => {
+            assert.strict.deepEqual(fs.readdirSync(`${fdResult}/${id}`), ['old.json'])
+            assert.strict.deepEqual(fs.readFileSync(`${fdResult}/${id}/old.json`, 'utf8'), `old ${i}`)
+        })
+
+        let r3 = await run(env, { cur: att('v2'), att: [keeper] })
+        assert.strict.deepEqual([_.sortBy(r3.res.success.remove), r3.res.failed], [_.sortBy(idsAll), []])
+        assert.strict.deepEqual(fs.readdirSync(fdResult).sort(), ['keep', 's3.txt'])
+    })
+
     //對照: 有限數字不屬例外, 以其字串為名稱照常處理
     it('test itemId: 主鍵值為有限數字(0、1.5)之項不取消該輪, 以其字串為名稱照常新增', async function() {
         let env = initEnv('number')

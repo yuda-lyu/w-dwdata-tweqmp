@@ -210,6 +210,14 @@ console.log(eq.time, eq.data[0].town, eq.data[0].PGA)
 
 ## Breaking changes
 
+### More failures carry a `code`, and names that Windows does not keep as written fail
+Applies to the release after 1.1.89 (requires `wsemi` 1.9.128 or later). Except where stated below, the messages are unchanged.
+
+- **`code`**: failures that are not reported by the operating system itself now carry a `code` too. The returned promise that rejects with `invalid fdTaskCpSrc: can not be created or used as a folder` (or `invalid fdTaskCpActualSrc: …`) has the `code` `ENOTDIR` when a file is at that path and `EISDIR` when a folder is at the path of its record file. Before: these errors had no `code`.
+- **Working folders that cannot be read** (`lstat` refused, for example `EACCES`): for `fdTaskCpSrc` and `fdTaskCpActualSrc` the returned promise rejects with the messages above and that `code`; for `fdDwCurrent` an `error` event with `operation failed (code <code>)` is sent at the end of the round, `fdDwCurrent` keeps its content, and the items are processed again in the next round. Before: the round went on as if the folder could be used. This can also be a refusal that lasts only a moment: call `WDwdataTweqmp` again.
+- **Item ids that Windows does not keep as written** (reserved device names such as `CON` or `NUL`, and names ending with a dot or a space): the default `funAdd` and `funModify` report the item as failed with `failed to create result folder`, or with `failed to write result file` when a result folder of that name exists already (it stays as it is), in every round. The default `funRemove` still deletes such a folder, and the other items are processed as usual. Before: the result was written to a folder that most programs cannot open or delete.
+- **Migration**: handle the rejection of `WDwdataTweqmp` and try again later; code that treats a missing `code` as a special case has to accept the codes above; on Windows, use item ids that are not reserved names and do not end with a dot or a space.
+
 ### Folder options made only of white space are rejected
 Applies to the release after 1.1.86.
 

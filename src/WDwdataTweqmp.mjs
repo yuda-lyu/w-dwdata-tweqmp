@@ -71,7 +71,7 @@ let isRealFolder = (fp) => {
 
 
 //delFolder, 以wsemi之fsDeleteFolder刪除實體資料夾並確認已無項目, 不符者拋出msg: 刪後無法判定者帶取狀態之錯誤碼;
-//fsDeleteFolder於lstat與stat皆遭拒時回「不存在」之成功而未刪除, 故仍有項目者亦為失敗
+//fsDeleteFolder讀不到狀態即回error(wsemi 1.9.128以前於lstat與stat皆遭拒時回「不存在」之成功而未刪除), 其回成功而仍有項目者亦為失敗
 let delFolder = (fp, msg) => {
     let r = fsDeleteFolder(fp)
     let entry = chkFsResult(getEntry(fp), msg)
@@ -91,7 +91,8 @@ let delFolder = (fp, msg) => {
  * 連動生成數據放置於fdResult，每一項一個資料夾`fdResult/<id>`。預設funAdd與funModify先以原子方式(先寫暫存檔再改名)寫出新結果，成功後才移除該資料夾內之其他項目，
  * 寫入失敗時既有結果完整保留
  *
- * 預設之funRemove、funAdd、funModify要求主鍵值id為單一名稱(字串化後非空、非'.'與'..'、不含'/'、反斜線與NUL；Windows上亦不可含冒號、'<'、'>'、'"'、'|'、'?'、'*'與控制字元U+0001至U+001F)，且`fdResult/<id>`須嚴格位於fdResult內，不符者該項列為失敗且不碰任何檔案；例外：主鍵值不是非空字串或有限數字(如''、null、undefined、NaN)者，於比對階段取消該輪，不列入failed(w-data-scheduler之行為，msgCancel為'error at proc-compare'；下載清單或既有清單含此項皆然)：不呼叫funAdd、funModify與funRemove，不更新fdDwCurrent與fdDwStorage
+ * 預設之funRemove、funAdd、funModify要求主鍵值id為單一名稱(字串化後非空、非'.'與'..'、不含'/'、反斜線與NUL；Windows上亦不可含冒號、'<'、'>'、'"'、'|'、'?'、'*'與控制字元U+0001至U+001F)，且`fdResult/<id>`須嚴格位於fdResult內，不符者該項列為失敗且不碰任何檔案；例外：主鍵值不是非空字串或有限數字(如''、null、undefined、NaN)者，於比對階段取消該輪，不列入failed(w-data-scheduler之行為，msgCancel為'error at proc-compare'；下載清單或既有清單含此項皆然)：不呼叫funAdd、funModify與funRemove，不更新fdDwCurrent與fdDwStorage；
+ * Windows之保留裝置名(如'CON'、'NUL')與以點或空白結尾者不由名稱檢查拒收，但wsemi自1.9.128起不建立此類名稱之資料夾，故預設funAdd、funModify對其列為失敗('failed to create result folder'，既有同名結果資料夾者為'failed to write result file'，舊結果不變)，預設funRemove仍可刪除既有之結果資料夾
  *
  * 預設之funRemove、funAdd、funModify，其檔案操作失敗時拋出固定訊息之錯誤(不帶路徑、主鍵值與原錯誤訊息，原錯誤帶系統錯誤碼者另設於code)，該項列為失敗、下輪重試；
  * 讀取下載檔失敗時該項同樣列為失敗(錯誤為Node原生錯誤)
@@ -415,7 +416,7 @@ let WDwdataTweqmp = async(st, opt = {}) => {
     }
 
     //chkNotStored, 預設funDownload之下載清單為「本輪下載之檔」併「fdDwStorage內之全部檔」(增量模式), 故數據檔仍在fdDwStorage之項並未被刪除;
-    //其被判為刪除表示該輪之清單讀取不完整(wsemi之fsTreeFolder於列舉中途取不到資料夾狀態時回空清單而不拋錯), 數據檔仍在或無法判定者拋出固定訊息
+    //其被判為刪除表示該輪之清單讀取不完整(較舊之wsemi於列舉中途取不到資料夾狀態時, fsTreeFolder回空清單而不拋錯), 數據檔仍在或無法判定者拋出固定訊息
     let chkNotStored = (v) => {
 
         //id, 非單一名稱者不是fdDwStorage第1層之檔, 不以其組路徑
