@@ -25,6 +25,7 @@ describe('writeTarget', function() {
     //msgs, 固定訊息(V19, 不含輸入值), 同wsemi之路徑檢查
     let msgEmpty = (name) => `invalid ${name}: must be a non-empty string`
     let msgBlank = (name) => `invalid ${name}: must be a non-blank string`
+    let msgSeg = (name) => `invalid ${name}: must not contain a blank path segment`
     let msgNul = (name) => `invalid ${name}: must not contain a NUL character`
     let msgOpt = 'invalid opt: must be a readable object'
     let msgTol = 'invalid opt.timeToleranceRemove: must be a non-negative safe integer'
@@ -36,6 +37,8 @@ describe('writeTarget', function() {
         ['非字串(包裝String物件)', Object('./x'), msgEmpty], //Object(字串)即包裝String物件
         ['純空白(半形空格)', '  ', msgBlank], //經路徑解析為工作目錄下名稱為空白之資料夾
         ['純空白(全形空格)', '\u{3000}', msgBlank],
+        ['路徑中有一段為純空白(半形空格)', 'a/ /b', msgSeg], //整串非空白而其中一段(上層資料夾之名稱)為空白
+        ['路徑末段為純空白(全形空格)', 'a/\u{3000}', msgSeg],
         ['含NUL之字串', 'a\u0000b', msgNul],
     ]
 
@@ -139,7 +142,7 @@ describe('writeTarget', function() {
     //規格(dspec §4 K3): 寫入或刪除目標之路徑opt給了而無效即拒(固定訊息、V19、不回顯, 先於任何寫入或清除)
     for (let key of keysFd) {
 
-        it(`opt.${key}給了而無效(空字串、非字串、純空白、含NUL)即拒絕(固定訊息、不回顯), 先於任何建夾、清空、下載與寫檔, 未退回預設夾亦未建立名稱為空白之資料夾`, async function() {
+        it(`opt.${key}給了而無效(空字串、非字串、純空白、路徑中有一段為純空白、含NUL)即拒絕(固定訊息、不回顯), 先於任何建夾、清空、下載與寫檔, 未退回預設夾亦未建立名稱為空白之資料夾`, async function() {
             seedCwd()
             let nx = `${root}/${key}_nx`
             try {
@@ -258,7 +261,7 @@ describe('writeTarget', function() {
             dirs: fs.readdirSync(dirCwd).sort(), //8個資料夾鍵之預設位置皆落於cwd
         }, {
             msg: 'resolved',
-            res: { success: { add: [id], modify: [], remove: ['ghost'] }, failed: [], msgCancel: '' },
+            res: { success: { add: [id], modify: [], remove: ['ghost'] }, failed: [], msgCancel: '', compare: { numRemove: 1, numAdd: 1, numModify: 0, numSame: 0 } },
             result: ['20220102000000.json'],
             tag: ['ghost'],
             dirs: ['_dwAttime', '_dwCurrent', '_dwStorage', '_dwStorageTemp', '_result', '_tagRemove', '_taskCpActualSrc', '_taskCpSrc'],
@@ -311,8 +314,8 @@ describe('writeTarget', function() {
     })
 
     //st.fdDownloadTemp為w-ftp寫入下載暫存檔之資料夾(寫入目標), 由w-dwdata-ftp於入口檢測; 本套件不讀st, 但不得於其拒絕前先建夾
-    //純空白是否拒收由w-dwdata-ftp之版本決定(其自身測試驗之), 不列入本套件之案
-    for (let [title, bad, fn] of badValues.filter((v) => v[2] !== msgBlank)) {
+    //純空白與純空白之路徑段是否拒收由w-dwdata-ftp之版本決定(其自身測試驗之), 不列入本套件之案
+    for (let [title, bad, fn] of badValues.filter((v) => v[2] !== msgBlank && v[2] !== msgSeg)) {
 
         it(`st.fdDownloadTemp為${title}(使用預設下載函數)即拒絕, 先於本套件與其依賴之任何建夾與寫檔`, async function() {
             seedCwd()

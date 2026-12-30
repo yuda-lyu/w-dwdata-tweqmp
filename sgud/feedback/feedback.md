@@ -36,3 +36,6 @@
 | 32 | 2026-12-07 | 自有套件 | wsemi(`fsDeleteFolder`、`fsCreateFolder`) | 取狀態遭拒(`ENOENT`、`ENOTDIR` 以外)被當成不存在時,刪除函數可回成功而未刪、建立函數可照常建立;建議兩者對該類錯誤回 `{ error }` | `src/WDwdataTweqmp.mjs` 之 `delFolder`、`saveResult` |
 | 33 | 2026-12-07 | 自有套件 | wsemi(`fsIsFile`、`fsIsFolder`) | 1.9.105 起取狀態遭拒回 false 而不拋錯,使以拋錯代表「無法判定」之使用端靜默改走「否」分支;需要四態之呼叫端現須以 `fsIsFolderCore` 注入 `fs` 自行記下錯誤.建議提供可分辨「無法判定」之函數;此類錯誤語意之改變宜於版本說明列為破壞性變更 | `src/WDwdataTweqmp.mjs` 之 `isRealFolder`;升版後本套件 2 案轉紅 |
 | 34 | 2026-12-07 | 自有套件 | w-dwdata-ftp | 預設下載與取現況以列舉函數讀工作資料夾,承接第 31 列:建議列舉失敗即取消本輪;現本套件只能於刪除端以「清單必含儲存區全部檔」之不變式自我核對,取現況端讀成空時未下載到之舊項被當成新增而列失敗 | `sgud/state/state.md` 已知缺口;`sgud/rule/rulebook.md` R-FSE-08 |
+| 35 | 2026-12-30 | 自有套件 | wsemi(`fsGetEntryKind`) | #35 承接 #33(已修):wsemi 已提供可分辨「無法判定」之 `fsGetEntryKind`(讀不到一律回 `{ error }` 並帶錯誤碼),本套件已改用,不再以 `fsIsFolderCore` 注入 `fs` 自行記錯;#33 之作法另有缺口:只記得到取狀態之錯誤,取實際位置與列舉上層遭拒時仍被當成不是資料夾 | wsemi 1.9.132;`src/WDwdataTweqmp.mjs` 之 `getKind`;`test/unit-fsError.test.mjs` |
+| 36 | 2026-12-30 | 自有套件 | w-dwdata-ftp | #36 JSDoc 將 `st.hostname`、`st.username`、`st.password` 標為選配、預設空字串,但使用預設下載函數時三者皆須為非空字串(空字串即於建立資料夾前拒絕);建議於 JSDoc 與 README 寫明「使用預設下載函數時必給」 | w-dwdata-ftp 1.1.94 `src/WDwdataFtp.mjs:71-74`;`test/unit-rounds.test.mjs` 之 `st` 無效案 |
+| 37 | 2026-12-30 | 自有套件 | w-dwdata-ftp | 承接 #36:採納,列入 w-dwdata-ftp 下次改版之文件修正 | 主控 |

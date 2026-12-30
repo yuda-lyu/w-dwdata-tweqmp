@@ -4,7 +4,7 @@ import getOptReader from 'wsemi/src/getOptReader.mjs'
 
 
 //opt讀取之接線測試(規則R-WT-05): 本套件不自寫opt讀取器, WDwdataTweqmp之opt取值一律經wsemi公開之getOptReader(單一擁有者, 只讀一般物件之自有屬性、每鍵只取一次);
-//寫入、清空或刪除目標之資料夾鍵經rd.strictPath、timeToleranceRemove(K3例外)經rd.strict, 於進入下載流程前全數讀取檢測完成; 本套件不自行建立資料夾
+//寫入、清空或刪除目標之資料夾鍵經rd.strictPath、timeToleranceRemove(K3例外)經rd.strictInt, 於進入下載流程前全數讀取檢測完成; 本套件不自行建立資料夾
 //opt之行為(給了而無效即拒、未給取預設、非一般物件即拒)由unit-writeTarget.test.mjs以行為驗證, 本檔釘住接線與不自寫
 describe('optReader', function() {
 
@@ -90,19 +90,19 @@ describe('optReader', function() {
         }
     })
 
-    it('接線: timeToleranceRemove經rd.strict(判型為iseint之{ use: \'safe\', min: 0 })讀取恰1處並以cint轉為數值, 不以rd、rd.int、rd.read讀取', function() {
-        let reStrict = /\brd\.strict\('timeToleranceRemove', 0, \(v\) => iseint\(v, \{ use: 'safe', min: 0 \}\), 'a non-negative safe integer'\)/g
+    it('接線: timeToleranceRemove經rd.strictInt(範圍{ use: \'safe\', min: 0 })讀取恰1處, 判定與轉為數值皆由其處理: 不以rd、rd.int、rd.read、rd.strict讀取, 不自行以iseint、cint判定或轉換', function() {
+        let reStrict = /\brd\.strictInt\('timeToleranceRemove', 0, \{ use: 'safe', min: 0 \}, 'a non-negative safe integer'\)/g
         let n = [...code.matchAll(reStrict)].length
-        assert.ok(n === 1, `timeToleranceRemove須經rd.strict配iseint讀取恰1處(實際${n})`)
-        assert.ok(/\btimeToleranceRemove = cint\(timeToleranceRemove\)/.test(code), 'timeToleranceRemove檢測通過後須以cint轉為數值')
-        let nAll = [...code.matchAll(/\brd(\.int|\.read)?\('timeToleranceRemove'/g)].length
-        assert.ok(nAll === 0, `不得以rd、rd.int、rd.read讀取timeToleranceRemove(實際${nAll})`)
+        assert.ok(n === 1, `timeToleranceRemove須經rd.strictInt讀取恰1處(實際${n})`)
+        let nAll = [...code.matchAll(/\brd(\.int|\.read|\.strict)?\('timeToleranceRemove'/g)].length
+        assert.ok(nAll === 0, `不得以rd、rd.int、rd.read、rd.strict讀取timeToleranceRemove(實際${nAll})`)
+        assert.ok(!/\b(iseint|cint)\b/.test(code), '不得自行以iseint、cint判定或轉換')
     })
 
     it('接線: 8個資料夾鍵與timeToleranceRemove皆於呼叫WDwdataFtp前讀取檢測完成; 本套件不於建構時自行建立資料夾(fsCreateFolder僅用於saveResult, 資料夾之建立由w-dwdata-ftp於其全部檢測通過後進行)', function() {
         let posCall = code.indexOf('await WDwdataFtp(')
         assert.ok(posCall > 0, '須有await WDwdataFtp(')
-        let posLastRead = Math.max(...keysFd.map((k) => code.indexOf(`rdFd('${k}',`)), code.indexOf(`rd.strict('timeToleranceRemove',`))
+        let posLastRead = Math.max(...keysFd.map((k) => code.indexOf(`rdFd('${k}',`)), code.indexOf(`rd.strictInt('timeToleranceRemove',`))
         assert.ok(posLastRead > 0 && posLastRead < posCall, '8鍵與timeToleranceRemove須於呼叫WDwdataFtp前讀取檢測')
         let posSave = code.indexOf('let saveResult =')
         let posRemoveDef = code.indexOf('let funRemoveDef =')
@@ -115,10 +115,10 @@ describe('optReader', function() {
         assert.deepStrictEqual(exportsAll, ['default WDwdataTweqmp'], 'WDwdataTweqmp.mjs之匯出不得改變')
     })
 
-    it('wsemi getOptReader可用(帶rd.strict、rd.read)且帶resetWarned', function() {
+    it('wsemi getOptReader可用(帶rd.strictInt、rd.strictPath、rd.read)且帶resetWarned', function() {
         assert.ok(typeof getOptReader === 'function' && typeof getOptReader.resetWarned === 'function', 'getOptReader與其resetWarned須為函數')
         let rd = getOptReader('w-dwdata-tweqmp test', { a: 1 })
-        assert.ok(typeof rd === 'function' && typeof rd.strict === 'function' && typeof rd.read === 'function', 'rd、rd.strict與rd.read須為函數')
+        assert.ok(typeof rd === 'function' && typeof rd.strictInt === 'function' && typeof rd.strictPath === 'function' && typeof rd.read === 'function', 'rd、rd.strictInt、rd.strictPath與rd.read須為函數')
         assert.ok(rd.read('a') === 1 && rd.opt === 'object', 'rd.read須讀原值, rd.opt須為object')
     })
 

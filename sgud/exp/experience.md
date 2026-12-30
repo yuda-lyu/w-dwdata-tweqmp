@@ -80,3 +80,11 @@
 - 測試之臨時資料夾放 `test/_tmp/<案名>/`(已 gitignore),測完由測試自己刪除;假 FTP 伺服器 port 給 0.
 - 驗證「未處理之 Promise reject」以在測試內暫掛 `process.on('unhandledRejection')` 計數,讓出一次 `setImmediate` 後再移除,不依賴固定延時.
 - 各 `src/` 檔依 `.editorconfig` 為 CRLF;以編輯工具改檔後須以 `file` 與 `git diff --stat` 確認行尾未被改變.
+
+## 路徑種類、主鍵值與依賴升版(2026-12-30)
+
+- 只記下 `lstat` 之錯誤不足以分辨「無法判定」:wsemi 之資料夾判定於 `lstat` 之後另取實際位置、必要時列舉上層,這兩步遭拒時同樣回 false.改用 `fsGetEntryKind`(讀不到一律為 `{ error }`)後不必再注入 `fs`.測試以替身製造實際位置遭拒時,須替換 `fs.realpathSync.native`,替換 `fs.realpathSync` 無效.
+- 改嚴名稱檢查時,逐一看該判定用在何處:`chkNotStored` 原以「不是單一名稱者不會在儲存區」為由放行,名稱規則收嚴後,原本擋得下之名稱(以點或空白結尾、保留裝置名)反而被放行而呼叫 `funRemove`.故不通過者改以列舉之名稱比對,不組路徑.
+- 任務書或上游所述「Windows 上之結果不變」須實測:底層於 Windows 已拒之名稱與本套件原本之處置並不一致(`nul.txt` 類原可處理,預設 `funRemove` 原可刪除舊夾),故列為破壞性變更.
+- 依賴之結果物件多一個欄位(`compare`)即使 53 案轉紅:期望值依各案情境補實際數值,不改成只比部分欄位;實際數值亦能抓出比對階段之改變.
+- 自給 `funDownload` 之範例只跑一輪時看不出缺少比對基準;文件範例以測試直接抽出執行並比對輸出註解,範例與程式不符即轉紅.

@@ -4,13 +4,13 @@
 
 ## 數據檔內容檢測與解析(`checkData`、`parseData`)
 
-- **現況**:`src/checkData.mjs`(預設匯出,不拋錯,回 `{ ok, msg }`)為單一判準;`src/parseData.mjs` 於解析前呼叫之,無效即同步拋 `Error(msg)`,不再回傳 `id` 為 `'Invalid Date'`、錯誤時間或缺站之物件.判準與訊息詞彙見規則帳本 R-CHECK、R-PARSE.
-- **對應規則**:R-CHECK-01~05、R-PARSE-01~02.
+- **現況**:`src/checkData.mjs`(預設匯出,不拋錯,回 `{ ok, msg }`)為單一判準;`src/parseData.mjs` 於解析前呼叫之,無效即同步拋 `Error(msg)`,不再回傳 `id` 為 `'Invalid Date'`、錯誤時間或缺站之物件.固定表頭 `全國>> 震度顯示>>` 不當縣市行,沒有縣市行者 `county` 為 `''`、`town` 只含站名;測站代碼與站名保留原字串,只有數值欄位轉為數字(晚於 1.1.91).判準與訊息詞彙見規則帳本 R-CHECK、R-PARSE.
+- **對應規則**:R-CHECK-01~05、R-PARSE-01~04.
 - **測試**:`test/unit-checkData.test.mjs`(各判準軸逐項、全位置截斷掃描、判定一致、畸形長內容)、`test/unit-parseData.test.mjs`(殘缺內容拋錯、套件自帶真實夾具之截斷掃描);合成內容產生器 `test/lib/genEqContent.mjs`(各欄逐站相異).
 - **已知缺口(設計界線,不修)**:
   - 截於換行之後且已含至少 1 筆測站列之殘檔,內容層無法偵測,須下載層(w-ftp、w-dwdata-ftp,另案)以遠端檔案大小核對,或使用端以測站數等氣象署設定面知識判定.
-  - 測站列之欄值只要求非空、不含逗號;欄值含 `=`(如 `Stalat==`)時 `checkData` 判有效,而 `parseData` 之 `pv` 以 `=` 切割後取第 2 段(得空值或截斷值).傳輸截斷不會產生此形;不收嚴之理由:無法對真實檔語料全量驗證不誤殺,誤拒完整檔之代價(該檔被略過)高於此形之風險.
-- **未改(待裁示)**:`timeRec` 之格式字串 `'YYYY-MM-DD HH-mm:ss'`(時與分之間為連字號)疑為筆誤,主控裁定本輪不改.
+  - 測站列之欄值只要求非空、不含逗號;欄值含 `=`(如 `Stalat==`)時 `checkData` 判有效,而 `parseData` 以 `=` 切割後取第 2 段(得空字串或截斷值).傳輸截斷不會產生此形;不收嚴之理由:無法對真實檔語料全量驗證不誤殺,誤拒完整檔之代價(該檔被略過)高於此形之風險.
+- **依裁定維持**:`timeRec` 之格式字串 `'YYYY-MM-DD HH-mm:ss'`(時與分之間為連字號)與 `time` 不同寫法,係沿用既有輸出(帳本 R-PARSE-02);要標準格式者用 `time`.
 
 ## 觀測時間之轉換(2026-12-03;2026-12-04 改用 wsemi `timeTZ2offset`)
 
@@ -24,11 +24,12 @@
 
 - **現況**:下載檔內容殘缺時 `parseData` 拋出 `checkData` 之固定詞彙訊息,該項列 `failed`(不寫出、不動既有結果、不進 `fdDwCurrent`、不搬入儲存區),下輪重試;遠端檔長期殘缺者每輪回報失敗.
 - **對應規則**:R-DEF-01、02、04(R-DEF-03 廢止).
+- **自給 `funDownload` 者**:下載檔不搬入 `fdDwStorage`、`fdDwStorageTemp` 不清空(維持),比對基準須由自給之 `funGetCurrent` 提供;JSDoc 與 README 已載明,README〈用法〉之範例可連跑兩輪且第二輪為 `no difference`(R-DEF-05).由依賴提供之行為(thenable 會等待、`st` 先檢測、同一暫存夾同時使用者後到之輪取消、結果含 `compare`、`srLog` 只讀一次)見 R-DEF-06;測試 `test/unit-rounds.test.mjs`.
 - **測試**:`test/unit-badFile.test.mjs`(經本機假 FTP 伺服器 `test/lib/fakeFtpServer.mjs`,port 給 0,不連外部服務).
 
 ## 預設處理函數之檔案操作與主鍵值(`WDwdataTweqmp`,2026-11-29;取狀態判定 2026-12-07)
 
-- **現況**:預設 `funRemove`、`funAdd`、`funModify` 檢查檔案操作之錯誤,失敗拋固定詞彙(帶系統錯誤碼);失敗項列 `failed`、下輪重試.預設 `funAdd`、`funModify` 原子寫入新結果、成功後才移除舊項目,不另存副本;預設 `funRemove` 不跟隨連結,非實體資料夾(含 Windows 掛載點型目錄連結)列 `failed`;主鍵值須為單一名稱(Windows 另不含冒號、`<` `>` `"` `|` `?` `*` 與控制字元)且結果路徑位於 `fdResult` 內,不符者該項列 `failed`;例外:主鍵值不是非空字串或有限數字(如 `''`、`null`、`undefined`、`NaN`)者,於比對階段取消該輪,不列入 `failed`(w-data-scheduler 之行為).取不到路徑狀態時一律列 `failed`(帶該次錯誤碼),不當成不存在或非資料夾、不據以刪寫;刪資料夾後確認已無項目.使用預設 `funDownload` 時,數據檔仍在 `fdDwStorage` 之項不呼叫任何 `funRemove`、列 `failed`.判定用 wsemi(1.9.106)之 `isFileName`、`isPathInside`、`chkFsResult`、`fsIsFolderCore`(注入 `fs` 以保留取狀態之錯誤).選項 `fdResultTemp` 已移除(傳入時忽略),本套件不提供 `funAfterStart`、`funBeforeEnd`.任務紀錄資料夾無法建立或使用時建構即 reject 固定訊息(依賴 w-data-scheduler 1.0.80).行為改變載於 README〈Breaking changes〉.
+- **現況**:預設 `funRemove`、`funAdd`、`funModify` 檢查檔案操作之錯誤,失敗拋固定詞彙(帶系統錯誤碼);失敗項列 `failed`、下輪重試.預設 `funAdd`、`funModify` 原子寫入新結果、成功後才移除舊項目,不另存副本;預設 `funRemove` 不跟隨連結,非實體資料夾(含 Windows 掛載點型目錄連結)列 `failed`;主鍵值須為可作 Windows 檔名之單一名稱(各平台同一規則,含尾端點或空白與保留裝置名;晚於 1.1.91)且結果路徑位於 `fdResult` 內,不符者該項列 `failed`;例外:主鍵值不是非空字串或有限數字(如 `''`、`null`、`undefined`、`NaN`)者,於比對階段取消該輪,不列入 `failed`(w-data-scheduler 之行為).無法判定路徑之種類時(取狀態、取實際位置、列舉上層任一遭拒)一律列 `failed`(帶該次錯誤碼),不當成不存在或非資料夾、不據以刪寫;刪資料夾後確認已無項目.使用預設 `funDownload` 時,數據檔仍在 `fdDwStorage` 之項不呼叫任何 `funRemove`、列 `failed`.判定用 wsemi 之 `isFileName`(固定 Windows 規則、嚴格)、`isPathInside`、`chkFsResult`、`fsGetEntryKind`.選項 `fdResultTemp` 已移除(傳入時忽略),本套件不提供 `funAfterStart`、`funBeforeEnd`.任務紀錄資料夾無法建立或使用時建構即 reject 固定訊息(依賴 w-data-scheduler 1.0.80).行為改變載於 README〈Breaking changes〉.
 - **對應規則**:R-FSE-01~08、R-ID-01.
 - **測試**:`test/unit-fsError.test.mjs`(本機假 FTP 伺服器;真實檔案系統狀況與 `fs` 替身製造失敗;掛載點型目錄連結案僅 Windows,建立方法 `test/lib/mountLink.mjs`)、`test/unit-itemId.test.mjs`.Windows 無建立符號連結權限時,檔案符號連結之 1 案略過(目錄連結與懸空連結案以 junction 涵蓋).測試期望已隨 w-data-scheduler 新版更新:晚於 1.0.104 之版本其 `error` 事件帶原錯誤之 `code`,期望值依造成該失敗之系統錯誤碼寫明(無代碼者不得有此欄);以 1.0.104 執行時 `unit-fsError` 16 案為紅.
 - **已知缺口(未修)**:
@@ -38,14 +39,15 @@
 
 ## 寫入目標之路徑、刪除任務之防抖時長與 opt 讀取(`WDwdataTweqmp`)
 
-- **現況**:8 個資料夾鍵(皆為寫入、清空或刪除目標;本套件無只供讀取之本機路徑 opt)與 `timeToleranceRemove`(影響刪除任務,K3 例外;只延後移除觸發任務紀錄,不延後 `funRemove`)給了而無效即 reject 固定訊息(`invalid opt.<key>: must be a non-empty string`、`… must be a non-blank string`〔純空白;晚於 1.1.86〕、`… must not contain a NUL character`、`invalid opt.timeToleranceRemove: must be a non-negative safe integer`,不回顯值),先於任何建夾、清空、下載與寫檔;`undefined`、`null` 為未給(用預設,`timeToleranceRemove` 為 0).`opt` 一律經 wsemi `getOptReader` 讀(只讀一般物件之自有屬性、每鍵一次),`opt` 給了而非一般物件即 reject `invalid opt: must be a readable object`;`srLog`、`useShowLog`、`funDownload`、`funGetCurrent`、`funAdd`、`funModify`、`funRemove` 之處置不變(非預期之輸入視為未給).本套件不自行建立資料夾(由 w-dwdata-ftp 1.1.63 於其全部檢測通過後建立),故使用預設下載函數而 `st.fdDownloadTemp` 無效時亦無任何建夾.判定用 wsemi 之 `getOptReader`(資料夾鍵經 `rd.strictPath`)、`iseint`、`cint`;行為改變載於 README〈Breaking changes〉.
+- **現況**:8 個資料夾鍵(皆為寫入、清空或刪除目標;本套件無只供讀取之本機路徑 opt)與 `timeToleranceRemove`(影響刪除任務,K3 例外;只延後移除觸發任務紀錄,不延後 `funRemove`)給了而無效即 reject 固定訊息(`invalid opt.<key>: must be a non-empty string`、`… must be a non-blank string`〔純空白;晚於 1.1.86〕、`… must not contain a blank path segment`〔路徑中有一段為純空白〕、`… must not contain a NUL character`、`invalid opt.timeToleranceRemove: must be a non-negative safe integer`,不回顯值),先於任何建夾、清空、下載與寫檔;`undefined`、`null` 為未給(用預設,`timeToleranceRemove` 為 0).`opt` 一律經 wsemi `getOptReader` 讀(只讀一般物件之自有屬性、每鍵一次),`opt` 給了而非一般物件即 reject `invalid opt: must be a readable object`;`srLog`、`useShowLog`、`funDownload`、`funGetCurrent`、`funAdd`、`funModify`、`funRemove` 之處置不變(非預期之輸入視為未給).本套件不自行建立資料夾(由 w-dwdata-ftp 1.1.63 於其全部檢測通過後建立),故使用預設下載函數而 `st.fdDownloadTemp` 無效時亦無任何建夾.判定用 wsemi 之 `getOptReader`(資料夾鍵經 `rd.strictPath`,`timeToleranceRemove` 經 `rd.strictInt`);行為改變載於 README〈Breaking changes〉.
 - **對應規則**:R-WT-01~05(含路徑類 opt 分類表).
 - **測試**:`test/unit-writeTarget.test.mjs`(行為:各鍵無效值、存取器、未給、非一般物件之 opt、`st.fdDownloadTemp`、有效與未給之 `timeToleranceRemove`、未列鍵之處置不變)、`test/unit-optReader.test.mjs`(接線)、`test/unit-passThrough.test.mjs`(與 w-dwdata-ftp 之接縫:以模組解析掛鉤〔`module.registerHooks`,只作用於以查詢字串區別之獨立模組實例〕換成記錄用替身 `test/lib/stubWDwdataFtp.mjs`,比對轉傳之 `(st, opt)`、拒絕時不呼叫、每鍵只讀一次).
-- **依賴之版本關係**:`st.fdDownloadTemp` 給純空白之拒收在 w-dwdata-ftp(晚於 1.1.87 之版本),本套件不檢測 `st`.
+- **依賴之版本關係**:`st`(含 `st.fdDownloadTemp`)之檢測在 w-dwdata-ftp(1.1.94 起於建立任何資料夾前拒絕),本套件不檢測 `st`.
 - **已知缺口(未修)**:`opt.debug` 不被本套件文件化,未列鍵(`srLog` 等)非預期之輸入不輸出警告(沿用既有處置,以 `rd.read` 取值).
 
 ## 最近一次驗證
 
+- 2026-12-30(tm1797,外審發現之修正):晚於 1.1.91;依賴 wsemi 1.9.132、w-dwdata-ftp 1.1.94、w-dwdata-builder 1.1.78、w-data-scheduler 1.0.108、w-ftp 1.0.123;Windows;全套 216 通過、1 略過(檔案符號連結案)、0 失敗;改動行機械變異 86 項:81 項被殺(其中 5 項以較短之單案時限重跑),4 項為等價(到不了之預設值);改前改後對拍 1193 組(含兩個真實檔、README 與示範之寫法),除刻意修正者外 0 處不同;非 Windows 實機未跑.
 - 2026-12-26(配合 wsemi 1.9.128 之錯誤代碼):晚於 1.1.89;`src` 只改註解與 JSDoc;任務紀錄資料夾 4 案之期望加 `code`(`ENOTDIR`、`EISDIR`),新增保留裝置名與尾端點／空白主鍵 1 案(僅 Windows);wsemi 1.9.128 之下全套 192 案:191 通過、1 略過(檔案符號連結案)、0 失敗;較舊之 wsemi 下此 5 案為紅;非 Windows 實機未跑.
 - 2026-12-24(純空白之資料夾路徑即拒;主鍵值例外與防抖之文件更正):基準版本 1.1.86;依賴 wsemi 1.9.125、w-dwdata-ftp 1.1.87、w-dwdata-builder 1.1.73、w-data-scheduler 1.0.104;Windows;只跑受影響之測試檔(未跑全套):`unit-writeTarget` 24、`unit-optReader` 8、`unit-passThrough` 14、`unit-itemId` 17,皆 0 失敗;四檔對改前之 `src` 為 44 通過、19 失敗(純空白 18 案、接線 1 案);單點改回:修剪資料夾路徑,`unit-passThrough`「有效輸入之轉傳值」轉紅;非 Windows 實機未跑.
 - 2026-12-07(取狀態失敗之判定,配合 wsemi 1.9.105 起 `fsIsFolder` 不再拋錯):基準版本 1.1.69(`package.json` 未改);依賴 wsemi 1.9.106、w-dwdata-ftp 1.1.70、w-dwdata-builder 1.1.60、w-data-scheduler 1.0.91;Node 24、Windows;全套 186 案:185 通過、1 略過(檔案符號連結案)、0 失敗(連跑 3 次與另一工作目錄之複本 1 次皆同;改前 171 案:168／1／2;新增 15 案,其中 9 案改前紅、6 案為行為保持案);單點變異 103 項:殺 102(其中 1 項於補案後)、1 項行為等價(取狀態包裝不重拋時 wsemi 之判定同樣回 false);非 Windows 實機未跑;詳見該輪修正報告.

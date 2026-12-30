@@ -1,8 +1,10 @@
+import fs from 'fs'
 import _ from 'lodash-es'
 import w from 'wsemi'
 import assert from 'assert'
 import WDwdataTweqmp from '../src/WDwdataTweqmp.mjs'
 import fakeFtpServer from './lib/fakeFtpServer.mjs'
+import genEqContent from './lib/genEqContent.mjs'
 
 
 describe('srLog', function() {
@@ -355,6 +357,71 @@ describe('srLog', function() {
         let rr = msChangeNormal
         assert.strict.deepEqual(r.msChange.map(rmTime), rr)
     })
+
+    //規格(README之srLog、w-dwdata-ftp之srLog只讀一次): srLog之函數以存取器提供而讀取拋錯者視為未給該函數, 不使建構失敗, 該輪照常完成
+    for (let key of ['info', 'warn', 'error']) {
+        it(`test srLog: 讀取srLog.${key}時拋錯(存取器, 第1次讀取), 建構照常、該輪之成功項與失敗項照常處理, 其餘函數照常收到紀錄`, async function() {
+            let fdBase = `./test/_tmp/srLogGetter_${key}`
+            fs.rmSync(fdBase, { recursive: true, force: true })
+            let srv = null
+            try {
+                let fdSrv = `${fdBase}/srv`
+                fs.mkdirSync(fdSrv, { recursive: true })
+                let c1 = genEqContent({ time: '2021-12-31 16:00:00', base: 0 }) //id 20220101000000
+                let c2 = genEqContent({ time: '2022-01-01 16:00:00', base: 10 })
+                fs.writeFileSync(`${fdSrv}/310001-townshipInt-All.txt`, c1, 'utf8')
+                fs.writeFileSync(`${fdSrv}/310002-townshipInt-All.txt`, c2.slice(0, c2.lastIndexOf(',PGV(EW)')), 'utf8') //殘檔: 該項列failed, 使warn與error皆有紀錄
+                srv = await fakeFtpServer({ fdRoot: fdSrv })
+
+                let nThrow = 0
+                let num = { info: 0, warn: 0, error: 0 }
+                let srLog = {}
+                for (let k of Object.keys(num)) {
+                    let f = () => {
+                        num[k]++
+                    }
+                    Object.defineProperty(srLog, k, {
+                        enumerable: true,
+                        configurable: true,
+                        get: () => {
+                            if (k === key && nThrow === 0) {
+                                nThrow++
+                                throw new Error('getter error')
+                            }
+                            return f
+                        },
+                    })
+                }
+
+                let opt = { srLog, useShowLog: false }
+                for (let k of ['fdTagRemove', 'fdDwStorageTemp', 'fdDwStorage', 'fdDwAttime', 'fdDwCurrent', 'fdResult', 'fdTaskCpActualSrc', 'fdTaskCpSrc']) {
+                    opt[k] = `${fdBase}/${k}`
+                }
+                let st = { transportation: 'FTP', hostname: '127.0.0.1', port: srv.port, username: 'u1', password: 'p1', fdIni: '.', fdDownloadTemp: `${fdBase}/wftp` }
+                let ev = await WDwdataTweqmp(st, opt)
+                let res = await new Promise((resolve) => ev.on('end', resolve))
+
+                assert.strict.deepEqual(nThrow, 1, '前提: 存取器須確實拋錯1次')
+                assert.strict.deepEqual([res.success, res.failed.map((v) => v.id), res.msgCancel], [
+                    { add: ['310001-townshipInt-All.txt'], modify: [], remove: [] },
+                    ['310002-townshipInt-All.txt'],
+                    '',
+                ])
+                assert.strict.deepEqual(fs.readdirSync(`${opt.fdResult}/310001-townshipInt-All.txt`), ['20220101000000.json'])
+                for (let k of Object.keys(num)) {
+                    if (k !== key) {
+                        assert.ok(num[k] > 0, `srLog.${k}須照常收到紀錄(實際${num[k]}筆)`)
+                    }
+                }
+            }
+            finally {
+                if (srv !== null) {
+                    await srv.close()
+                }
+                fs.rmSync(fdBase, { recursive: true, force: true })
+            }
+        })
+    }
 
     //cntConsole, 統計console.log所收到之輸出類別
     let cntConsole = (ms) => {

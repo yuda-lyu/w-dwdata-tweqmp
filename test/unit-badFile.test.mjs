@@ -253,13 +253,13 @@ describe('badFile', function() {
             { event: 'proc-add-callfun-add', id: fn2, msg: msgCut2 },
             { event: 'proc-add-callfun-add', id: fn3, msg: msgCut3 },
         ])
-        assert.strict.deepEqual(r0.res, { success: { add: [fn1, fn4], modify: [], remove: [] }, failed, msgCancel: '' })
+        assert.strict.deepEqual(r0.res, { success: { add: [fn1, fn4], modify: [], remove: [] }, failed, msgCancel: '', compare: { numRemove: 0, numAdd: 4, numModify: 0, numSame: 0 } })
         assert.strict.deepEqual(names(r0.tree), { [fn1]: ['20220101000000.json'], [fn4]: ['20220104000000.json'] })
         assert.strict.deepEqual(r0.storage, { [fn1]: c1, [fn4]: c4 })
         assert.strict.deepEqual(r0.current, getCur({ [fn1]: c1, [fn4]: c4 }))
 
         //round 2: 前輪失敗者未搬入儲存區, 故仍以新增處理而成功; 完整檔未變者不處理
-        assert.strict.deepEqual(r1.res, { success: { add: [fn2, fn3], modify: [], remove: [] }, failed: [], msgCancel: '' })
+        assert.strict.deepEqual(r1.res, { success: { add: [fn2, fn3], modify: [], remove: [] }, failed: [], msgCancel: '', compare: { numRemove: 0, numAdd: 2, numModify: 0, numSame: 2 } })
         assert.strict.deepEqual(names(r1.tree), {
             [fn1]: ['20220101000000.json'],
             [fn2]: ['20220102000000.json'],
@@ -298,14 +298,14 @@ describe('badFile', function() {
                 evWarn(failed),
                 evEnd,
             ])
-            assert.strict.deepEqual(r.res, { success: { add: [], modify: [], remove: [] }, failed, msgCancel: '' })
+            assert.strict.deepEqual(r.res, { success: { add: [], modify: [], remove: [] }, failed, msgCancel: '', compare: { numRemove: 0, numAdd: 0, numModify: 1, numSame: 0 } })
             assert.strict.deepEqual(r.tree, rounds[0].tree)
             assert.strict.deepEqual(r.storage, { [fn2]: c1 })
             assert.strict.deepEqual(r.current, getCur({ [fn2]: c1 }))
         }
 
         //round 4: 完整檔取代既有結果, 資料夾內只剩新戳記時間之檔案
-        assert.strict.deepEqual(rounds[3].res, { success: { add: [], modify: [fn2], remove: [] }, failed: [], msgCancel: '' })
+        assert.strict.deepEqual(rounds[3].res, { success: { add: [], modify: [fn2], remove: [] }, failed: [], msgCancel: '', compare: { numRemove: 0, numAdd: 0, numModify: 1, numSame: 0 } })
         assert.strict.deepEqual(names(rounds[3].tree), { [fn2]: ['20220103000000.json'] })
         assert.strict.deepEqual(rounds[3].storage, { [fn2]: c3 })
     })
@@ -333,7 +333,7 @@ describe('badFile', function() {
         }
         let rr = modes.map((m) => ({
             name: m.name,
-            res: { success: { add: [fn1, fn3], modify: [], remove: [] }, failed: [failedItem('add', fn2)], msgCancel: '' },
+            res: { success: { add: [fn1, fn3], modify: [], remove: [] }, failed: [failedItem('add', fn2)], msgCancel: '', compare: { numRemove: 0, numAdd: 3, numModify: 0, numSame: 0 } },
             names: { [fn1]: ['20220101000000.json'], [fn3]: ['20220103000000.json'] },
         }))
         assert.strict.deepEqual(r, rr)

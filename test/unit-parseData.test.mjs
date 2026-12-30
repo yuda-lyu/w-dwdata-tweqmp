@@ -134,6 +134,90 @@ describe('parseData', function() {
 })
 
 
+//規格(sgud/rule/rulebook.md之R-PARSE-03、R-PARSE-04)
+describe('parseData: 固定表頭與保留原字串之欄位', function() {
+
+    //header, 真實檔第1行之固定表頭
+    let header = '全國>> 震度顯示>>'
+
+    //mk, 組出內容: 觀測時間與觀測長度固定, 其前為heads, 其後為rows
+    let mk = (heads, rows, eol = '\n') => {
+        return [...heads, '觀測時間：2021-12-31 16:00:00', '觀測長度(秒)：50', ...rows, ''].join(eol)
+    }
+
+    //sta, 測站列(Staname與Stacode以外之欄位固定)
+    let sta = (name, code) => {
+        return `Staname=${name},Stacode=${code},Stalon=121.467,Stalat=25.126,震度3級,PGA(V)= 1.5,PGA(NS)= 2.5,PGA(EW)= 3.5`
+    }
+
+    let pick = (c) => parseData(c).data.map((v) => [v.county, v.town, v.code])
+
+    it('真實檔中以>>結尾之列只有固定表頭(1列, 位於第1行)與各縣市行(縣市名稱後接1個>>), 本組之前提', async () => {
+        for (let fn of ['100000-townshipInt-All.txt', '100001-townshipInt-All.txt']) {
+            let ls = fs.readFileSync(`./test/${fn}`, 'utf8').split('\n').map((v) => v.trim())
+            let ts = ls.filter((v) => v.endsWith('>>'))
+            let cs = ts.filter((v) => v !== header)
+            assert.strict.deepEqual([ls[0], ts.length - cs.length, cs.length, cs.every((v) => /^[^>\s]+ >>$/.test(v))], [header, 1, 22, true])
+        }
+    })
+
+    it('固定表頭不是縣市行: 沒有縣市行時county為空字串, town只含站名(LF與CRLF行尾、表頭帶首尾空白皆然)', async () => {
+        let rows = [sta('  北投區', 'A002'), sta('士林區', 'A006')]
+        let rr = [['', '北投區', 'A002'], ['', '士林區', 'A006']]
+        for (let [h, eol] of [[header, '\n'], [header, '\r\n'], [`  ${header} \t`, '\n']]) {
+            assert.strict.deepEqual([h, eol, pick(mk([h], rows, eol))], [h, eol, rr])
+        }
+    })
+
+    it('沒有固定表頭亦沒有縣市行時, county為空字串, town只含站名', async () => {
+        assert.strict.deepEqual(pick(mk([], [sta('北投區', 'A002')])), [['', '北投區', 'A002']])
+    })
+
+    it('有縣市行者不受固定表頭影響: 其後各測站取最近之縣市行, 固定表頭位於縣市行之後亦不改變縣市', async () => {
+        let rows = ['臺北市 >>', sta('北投區', 'A002'), header, sta('士林區', 'A006'), '新北市 >>', sta('汐止區', 'A125')]
+        let rr = [['臺北市', '臺北市北投區', 'A002'], ['臺北市', '臺北市士林區', 'A006'], ['新北市', '新北市汐止區', 'A125']]
+        assert.strict.deepEqual(pick(mk([header], rows)), rr)
+        assert.strict.deepEqual(pick(mk([], rows)), rr)
+    })
+
+    it('只有與固定表頭完全相同之列不視為縣市行, 名稱含表頭字樣之縣市行照常', async () => {
+        assert.strict.deepEqual(pick(mk([header], ['全國 >>', sta('北投區', 'A002')])), [['全國', '全國北投區', 'A002']])
+        assert.strict.deepEqual(pick(mk([header], ['震度顯示 >>', sta('北投區', 'A002')])), [['震度顯示', '震度顯示北投區', 'A002']])
+    })
+
+    it('代碼與站名一律保留原字串(只去首尾空白), 內容像數字者不轉成數字, 不同代碼不會變成同一個值', async () => {
+        let vals = ['007', '7', '07', '1e3', '1000', '0x10', '1.50', '-0', '9007199254740993']
+        let rows = ['臺北市 >>', ...vals.map((v) => sta(` ${v} `, ` ${v} `))]
+        let rr = vals.map((v) => ['臺北市', `臺北市${v}`, v])
+        assert.strict.deepEqual(pick(mk([header], rows)), rr)
+    })
+
+    //checkData只要求欄值非空且不含逗號, 故值只有等號者可通過檢測(sgud/state/state.md已知缺口): 取得空字串, 不為undefined
+    it('代碼或站名之值只有等號時為空字串', async () => {
+        assert.strict.deepEqual(pick(mk([header], ['臺北市 >>', sta('=', '='), sta('士林區', 'A006')])), [['臺北市', '臺北市', ''], ['臺北市', '臺北市士林區', 'A006']])
+    })
+
+    it('經緯度與PGA等數值欄位仍為數字', async () => {
+        let r = parseData(mk([header], ['臺北市 >>', sta('北投區', '007')])).data
+        let rr = [{
+            'code': '007',
+            'lng': 121.467,
+            'lat': 25.126,
+            'cintensity': '3級',
+            'intensity': 3,
+            'PGA(Z)': 1.5,
+            'PGA(N-S)': 2.5,
+            'PGA(E-W)': 3.5,
+            'PGA': 3.5,
+            'county': '臺北市',
+            'town': '臺北市北投區',
+        }]
+        assert.strict.deepEqual(r, rr)
+    })
+
+})
+
+
 describe('parseData: 殘缺內容須拋錯', function() {
 
     //cs, 合成之完整內容: 3縣市共9筆測站, 觀測時間2021-12-31 16:00:00(UTC+0), 解析後id為20220101000000
