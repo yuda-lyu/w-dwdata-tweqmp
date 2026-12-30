@@ -143,13 +143,15 @@
     <dd class="tag-description"><ul class="dummy"><li><p>基於檔案之下載台灣氣象署FTP地震數據與任務建構器</p>
 <p>下載之新檔案暫放於fdDwStorageTemp，最新hash數據放置於fdDwAttime；結束前只把本輪處理成功之下載檔累積儲存至fdDwStorage(增量模式，不刪除既有檔案)，
 並只把處理成功之項更新至fdDwCurrent(全部成功時為完全同步；處理失敗或未處理之項維持前次內容、下輪重試；本輪取消時兩者皆不更新)，見w-dwdata-ftp與w-dwdata-builder</p>
+<p>自給opt.funDownload時，其下載檔不搬入fdDwStorage，fdDwStorageTemp與fdDwAttime亦不由本套件清空；預設funGetCurrent讀取fdDwStorage，故無既有數據可比對而每輪皆視為全部新增，
+比對基準須由自給之opt.funGetCurrent提供：funDownload清空並寫入fdDwStorageTemp(數據檔)與fdDwAttime(各檔之{ id, hash }存為<code>&lt;id&gt;.json</code>)後回傳現有全部檔之清單，funGetCurrent讀取fdDwCurrent內之各<code>&lt;id&gt;.json</code>，範例見README〈用法〉</p>
 <p>連動生成數據放置於fdResult，每一項一個資料夾<code>fdResult/&lt;id&gt;</code>。預設funAdd與funModify先以原子方式(先寫暫存檔再改名)寫出新結果，成功後才移除該資料夾內之其他項目，
 寫入失敗時既有結果完整保留</p>
-<p>預設之funRemove、funAdd、funModify要求主鍵值id為單一名稱(字串化後非空、非'.'與'..'、不含'/'、反斜線與NUL；Windows上亦不可含冒號、'&lt;'、'&gt;'、'&quot;'、'|'、'?'、'*'與控制字元U+0001至U+001F)，且<code>fdResult/&lt;id&gt;</code>須嚴格位於fdResult內，不符者該項列為失敗且不碰任何檔案；例外：主鍵值不是非空字串或有限數字(如''、null、undefined、NaN)者，於比對階段取消該輪，不列入failed(w-data-scheduler之行為，msgCancel為'error at proc-compare'；下載清單或既有清單含此項皆然)：不呼叫funAdd、funModify與funRemove，不更新fdDwCurrent與fdDwStorage；
-Windows之保留裝置名(如'CON'、'NUL')與以點或空白結尾者不由名稱檢查拒收，但wsemi自1.9.128起不建立此類名稱之資料夾，故預設funAdd、funModify對其列為失敗('failed to create result folder'，既有同名結果資料夾者為'failed to write result file'，舊結果不變)，預設funRemove仍可刪除既有之結果資料夾</p>
+<p>預設之funRemove、funAdd、funModify要求主鍵值id為單一名稱(字串化後非空、非'.'與'..'、不含'/'、反斜線、NUL、冒號、'&lt;'、'&gt;'、'&quot;'、'|'、'?'、'*'與控制字元U+0001至U+001F、不以點或空白結尾、不為Windows之保留裝置名〔如'CON'，含加副檔名者如'nul.txt'〕；各平台同一規則)，且<code>fdResult/&lt;id&gt;</code>須嚴格位於fdResult內，不符者該項列為失敗且不碰任何檔案；例外：主鍵值不是非空字串或有限數字(如''、null、undefined、NaN)者，於比對階段取消該輪，不列入failed(w-data-scheduler之行為，msgCancel為'error at proc-compare'；下載清單或既有清單含此項皆然)：不呼叫funAdd、funModify與funRemove，不更新fdDwCurrent與fdDwStorage。
+舊版所留而名稱不符上述規則之結果資料夾不寫入亦不刪除，須自行刪除</p>
 <p>預設之funRemove、funAdd、funModify，其檔案操作失敗時拋出固定訊息之錯誤(不帶路徑、主鍵值與原錯誤訊息，原錯誤帶系統錯誤碼者另設於code)，該項列為失敗、下輪重試；
 讀取下載檔失敗時該項同樣列為失敗(錯誤為Node原生錯誤)</p>
-<p>預設之funRemove、funAdd、funModify無法取得路徑之狀態時(無權限等，ENOENT與ENOTDIR以外之錯誤)，不視為不存在、亦不視為非資料夾：該項列為失敗(code為該次取狀態之錯誤碼)，
+<p>預設之funRemove、funAdd、funModify無法判定路徑之種類時(取狀態、取資料夾之實際位置或列舉其上層遭拒等)，不視為不存在、亦不視為非資料夾：該項列為失敗(code為該次之錯誤碼)，
 不據以刪除或寫入；刪除資料夾後另確認該路徑已無項目，仍有項目或無法判定者同樣列為失敗</p>
 <p>使用預設funDownload時(opt.funDownload未給予或非函數)，被判為刪除之項若其數據檔仍在fdDwStorage(預設下載清單必含該處之檔，故表示本輪清單讀取不完整)，
 不呼叫funRemove(預設與自訂者皆同)，該項列為失敗'can not remove an item whose data file is still in fdDwStorage'；
@@ -158,16 +160,16 @@ Windows之保留裝置名(如'CON'、'NUL')與以點或空白結尾者不由名�
 不寫出任何結果、不動既有結果、不進fdDwCurrent、不搬入fdDwStorage，下輪重試；遠端檔案長期殘缺者每輪回報失敗。
 自訂funAdd與funModify若呼叫parseData，遇殘缺內容時亦同；要略過殘缺檔案而不列為失敗者，須自行try-catch或先以checkData檢測</p>
 <p>任務紀錄資料夾(fdTaskCpSrc、fdTaskCpActualSrc)無法建立或使用時(如該位置為檔案、其紀錄檔fpHash.json位置為資料夾)，本函數回傳之Promise於建構時即reject固定訊息'invalid fdTaskCpSrc: can not be created or used as a folder'(或fdTaskCpActualSrc之同形訊息，不帶路徑)，不進行任何下載與處理(w-data-scheduler 1.0.80起)</p>
-<p>寫入、清空或刪除目標之資料夾鍵(fdTagRemove、fdDwStorageTemp、fdDwStorage、fdDwAttime、fdDwCurrent、fdResult、fdTaskCpActualSrc、fdTaskCpSrc)與影響刪除任務之timeToleranceRemove，給了而無效(資料夾鍵為非字串、空字串、純空白、含NUL、讀取拋錯；timeToleranceRemove為非0至Number.MAX_SAFE_INTEGER之整數或其數字字串、讀取拋錯)時，
-本函數回傳之Promise即reject固定訊息(如'invalid opt.fdResult: must be a non-empty string'、'invalid opt.fdResult: must be a non-blank string'(純空白)、'invalid opt.fdResult: must not contain a NUL character'、'invalid opt.timeToleranceRemove: must be a non-negative safe integer'，不含輸入值與原錯誤)，不改用預設，先於任何建立資料夾、清空、下載與寫檔；undefined與null視為未給，用預設。
+<p>寫入、清空或刪除目標之資料夾鍵(fdTagRemove、fdDwStorageTemp、fdDwStorage、fdDwAttime、fdDwCurrent、fdResult、fdTaskCpActualSrc、fdTaskCpSrc)與影響刪除任務之timeToleranceRemove，給了而無效(資料夾鍵為非字串、空字串、純空白、路徑中有一段為純空白、含NUL、讀取拋錯；timeToleranceRemove為非0至Number.MAX_SAFE_INTEGER之整數或其數字字串、讀取拋錯)時，
+本函數回傳之Promise即reject固定訊息(如'invalid opt.fdResult: must be a non-empty string'、'invalid opt.fdResult: must be a non-blank string'(純空白)、'invalid opt.fdResult: must not contain a blank path segment'(路徑中有一段為純空白，如'a/ /b')、'invalid opt.fdResult: must not contain a NUL character'、'invalid opt.timeToleranceRemove: must be a non-negative safe integer'，不含輸入值與原錯誤)，不改用預設，先於任何建立資料夾、清空、下載與寫檔；undefined與null視為未給，用預設。
 opt給了而非一般物件(陣列、函數、字串、類別實例、已撤銷之Proxy等)亦reject'invalid opt: must be a readable object'；opt只讀一般物件之自有屬性、每鍵只取一次。本函數不自行建立資料夾，各資料夾由w-dwdata-ftp於全部檢測通過後建立。
-其餘鍵(srLog、useShowLog、funDownload、funGetCurrent、funAdd、funModify、funRemove)之處置不變：非預期之輸入視為未給(改用預設)。st.fdDownloadTemp(預設下載函數之下載暫存資料夾)由w-dwdata-ftp檢測，給了而無效同樣reject且先於任何建立資料夾</p></li></ul></dd>
+其餘鍵(srLog、useShowLog、funDownload、funGetCurrent、funAdd、funModify、funRemove)之處置不變：非預期之輸入視為未給(改用預設)。st(含st.fdDownloadTemp，預設下載函數之下載暫存資料夾)由w-dwdata-ftp檢測，無效同樣reject且先於任何建立資料夾；自給opt.funDownload時不使用亦不檢測</p></li></ul></dd>
     
 
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="WDwdataTweqmp.mjs.html">WDwdataTweqmp.mjs</a>, <a href="WDwdataTweqmp.mjs.html#line230">line 230</a>
+        <a href="WDwdataTweqmp.mjs.html">WDwdataTweqmp.mjs</a>, <a href="WDwdataTweqmp.mjs.html#line202">line 202</a>
     </li></ul></dd>
     
 
@@ -254,7 +256,7 @@ opt給了而非一般物件(陣列、函數、字串、類別實例、已撤銷�
             <td class="type">
             
                 
-<span class="param-type">String</span>
+<span class="param-type">Object</span>
 
 
 
@@ -277,7 +279,7 @@ opt給了而非一般物件(陣列、函數、字串、類別實例、已撤銷�
                 </td>
             
 
-            <td class="description last"><p>輸入設定FTP連線資訊物件</p>
+            <td class="description last"><p>輸入設定FTP連線資訊物件，使用預設下載函數時須為一般物件，無效即於建立任一資料夾前reject固定訊息(如'invalid st: must be a readable object'、'invalid st.hostname: must be a non-empty string')；自給opt.funDownload時不使用亦不檢測</p>
                 <h6>Properties</h6>
                 
 
@@ -380,7 +382,7 @@ opt給了而非一般物件(陣列、函數、字串、類別實例、已撤銷�
                 </td>
             
 
-            <td class="description last"><p>輸入hostname字串，預設''</p></td>
+            <td class="description last"><p>輸入hostname字串，使用預設下載函數時必給且須為非空字串，預設''</p></td>
         </tr>
 
     
@@ -460,7 +462,7 @@ opt給了而非一般物件(陣列、函數、字串、類別實例、已撤銷�
                 </td>
             
 
-            <td class="description last"><p>輸入帳號字串，預設''</p></td>
+            <td class="description last"><p>輸入帳號字串，使用預設下載函數時必給且須為非空字串，預設''</p></td>
         </tr>
 
     
@@ -500,7 +502,7 @@ opt給了而非一般物件(陣列、函數、字串、類別實例、已撤銷�
                 </td>
             
 
-            <td class="description last"><p>輸入密碼字串，預設''</p></td>
+            <td class="description last"><p>輸入密碼字串，使用預設下載函數時必給且須為非空字串，預設''</p></td>
         </tr>
 
     
@@ -970,7 +972,7 @@ opt給了而非一般物件(陣列、函數、字串、類別實例、已撤銷�
                 </td>
             
 
-            <td class="description last"><p>輸入當前下載數據hash之函數，回傳資料陣列，未給予時使用w-dwdata-ftp之預設下載函數，預設null</p></td>
+            <td class="description last"><p>輸入當前下載數據hash之函數，回傳現有全部檔之資料陣列(各項為{ id, hash }；清單內沒有者視為已刪除)，可為async函數或回傳有then函數之物件，等待其完成；自給時須自行清空並寫入fdDwStorageTemp與fdDwAttime，並一併自給funGetCurrent(見上方說明)，未給予時使用w-dwdata-ftp之預設下載函數，預設null</p></td>
         </tr>
 
     
@@ -1010,7 +1012,7 @@ opt給了而非一般物件(陣列、函數、字串、類別實例、已撤銷�
                 </td>
             
 
-            <td class="description last"><p>輸入已下載數據hash之函數，回傳資料陣列，未給予時使用w-dwdata-ftp之預設函數，預設null</p></td>
+            <td class="description last"><p>輸入已下載數據hash之函數，回傳資料陣列，作為比對基準，可為async函數或回傳有then函數之物件，等待其完成；未給予時使用w-dwdata-ftp之預設函數(取fdDwStorage第1層之檔案hash)，自給funDownload時該資料夾無檔故須一併自給，預設null</p></td>
         </tr>
 
     
@@ -1283,7 +1285,7 @@ opt給了而非一般物件(陣列、函數、字串、類別實例、已撤銷�
 
         
 <div class="param-desc">
-    <p>回傳事件物件，可呼叫函數on監聽change事件與end事件，end事件之監聽函數接收本輪結果物件{ success, failed, msgCancel }(格式見w-dwdata-builder)</p>
+    <p>回傳事件物件，可呼叫函數on監聽change事件與end事件，end事件之監聽函數接收本輪結果物件{ success: { add, modify, remove }, failed, msgCancel, compare }：success各陣列為處理成功之id，failed各項為{ id, mode, event, msg }，msgCancel為本輪取消訊息(未取消為空字串，無差異為'no difference')，compare為比對所得之筆數{ numRemove, numAdd, numModify, numSame }(未完成比對者為null)</p>
 </div>
 
 
@@ -1655,13 +1657,15 @@ opt給了而非一般物件(陣列、函數、字串、類別實例、已撤銷�
 <p>內容不完整或非預期(非字串、無有效觀測時間、含NUL、測站列不完整、無測站列、非以換行結束)時同步拋錯，
 不回傳id為'Invalid Date'之物件，錯誤訊息為固定詞彙(格式見checkData)，不含內容；
 呼叫端以eq.id為檔名寫檔時，須以try-catch略過拋錯之檔案，或先以checkData檢測</p>
-<p>檔內觀測時間為UTC+0，回傳之時間皆為台灣時間(固定UTC+8)，與執行主機之時區無關</p></li></ul></dd>
+<p>檔內觀測時間為UTC+0，回傳之時間皆為台灣時間(固定UTC+8)，與執行主機之時區無關</p>
+<p>測站之縣市取自其前最近之縣市行('&lt;縣市名&gt; &gt;&gt;')；固定表頭'全國&gt;&gt; 震度顯示&gt;&gt;'不是縣市行，測站之前沒有縣市行者county為空字串，town只含站名。
+測站代碼(code)與站名一律為檔內之原字串(只去頭尾空白)，不轉為數字；只有經緯度、震度(intensity)與PGA等數值欄位轉為數字</p></li></ul></dd>
     
 
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="parseData.mjs.html">parseData.mjs</a>, <a href="parseData.mjs.html#line26">line 26</a>
+        <a href="parseData.mjs.html">parseData.mjs</a>, <a href="parseData.mjs.html#line33">line 33</a>
     </li></ul></dd>
     
 
@@ -1818,7 +1822,7 @@ opt給了而非一般物件(陣列、函數、字串、類別實例、已撤銷�
 <br class="clear">
 
 <footer>
-    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Mon Dec 28 2026 08:07:57 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Wed Dec 30 2026 23:26:55 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
 </footer>
 
 <script>prettyPrint();</script>
