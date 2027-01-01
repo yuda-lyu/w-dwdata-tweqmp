@@ -10,6 +10,7 @@ import genEqContent from './lib/genEqContent.mjs'
 
 //規格(sgud/rule/rulebook.md之R-ID): 預設funRemove、funAdd、funModify以主鍵值組結果路徑前, 要求主鍵值字串化後為單一名稱(非空、非'.'與'..'、不含'/'、反斜線與NUL、冒號、< > " | ? * 與控制字元U+0001至U+001F, 尾端不為點或空白, 且不為Windows之保留裝置名〔含加副檔名者〕; 判定為wsemi之isFileName, 各平台皆用Windows之規則), 且組出之路徑嚴格位於fdResult內(wsemi之isPathInside);
 //不符者該項列failed(固定訊息, 不回顯主鍵值)、不碰任何檔案、不取消本輪(其他項照常處理); 符合者照常處理
+//新增與變更項由w-dwdata-builder先以同形之判定擋下(1.1.79起, 訊息由其所給), 不呼叫funAdd與funModify; 刪除項不經該判定, 由預設funRemove判定. 預設funAdd與funModify自己之判定由unit-passThrough.test.mjs直接呼叫驗證
 //例外: 主鍵值不是非空字串或有限數字(如''、null、undefined、NaN)者, 於比對階段取消該輪(w-data-scheduler之行為), 不列入failed, 三個處理函數皆不被呼叫
 //以自訂funDownload與funGetCurrent指定主鍵值, 不連任何服務; 結果資料夾置於深層, 其周圍放置旁檔, 比對整棵夾具快照
 describe('itemId', function() {
@@ -17,8 +18,10 @@ describe('itemId', function() {
     //fdRoot, 本檔測試資料夾
     let fdRoot = './test/_tmp/itemId'
 
-    let msgName = 'invalid id: must be a single file or folder name'
-    let msgInside = 'invalid id: result folder must be inside fdResult'
+    //msgNameOf, 主鍵值不符限制之訊息: 新增與變更項為w-dwdata-builder所給, 刪除項為本套件之預設funRemove所給
+    let msgNameOf = (mode) => {
+        return mode === 'remove' ? 'invalid id: must be a single file or folder name' : 'invalid primary key value: must be a single file or folder name'
+    }
 
     //idsBad, 不符主鍵值限制者
     let idsBad = ['.', '..', '../x', '..\\x', 'a/b', 'a\\b', 'x\0y']
@@ -136,8 +139,9 @@ describe('itemId', function() {
         return ids.map((id) => ({ id, hash }))
     }
 
-    //chkAllFail, 本輪mode模式之各主鍵值皆列failed, 錯誤訊息為固定詞彙msg, 且fdOuter快照不變
-    let chkAllFail = (r, mode, ids, msg) => {
+    //chkAllFail, 本輪mode模式之各主鍵值皆列failed, 錯誤訊息為該模式之固定詞彙(msgNameOf)
+    let chkAllFail = (r, mode, ids) => {
+        let msg = msgNameOf(mode)
         let sortById = (vs) => _.sortBy(vs, 'id')
         assert.strict.deepEqual(r.res.success, { add: [], modify: [], remove: [] })
         assert.strict.deepEqual(r.res.msgCancel, '')
@@ -158,7 +162,7 @@ describe('itemId', function() {
             att: [keeper, ...toItems(idsBad, 'new')],
             srcs: idsBad.map((id, i) => [id, cOf(i, 1)]),
         })
-        chkAllFail(r, 'add', idsBad, msgName)
+        chkAllFail(r, 'add', idsBad)
         assert.strict.deepEqual(snap(env.fdOuter), before)
     })
 
@@ -170,7 +174,7 @@ describe('itemId', function() {
             att: [keeper, ...toItems(idsBad, 'new')],
             srcs: idsBad.map((id, i) => [id, cOf(i, 2)]),
         })
-        chkAllFail(r, 'modify', idsBad, msgName)
+        chkAllFail(r, 'modify', idsBad)
         assert.strict.deepEqual(snap(env.fdOuter), before)
     })
 
@@ -181,7 +185,7 @@ describe('itemId', function() {
             cur: [keeper, ...toItems(idsBad, 'old')],
             att: [keeper],
         })
-        chkAllFail(r, 'remove', idsBad, msgName)
+        chkAllFail(r, 'remove', idsBad)
         assert.strict.deepEqual(snap(env.fdOuter), before)
     })
 
@@ -235,7 +239,7 @@ describe('itemId', function() {
         let chk = (r, mode) => {
             assert.strict.deepEqual([mode, r.res.success, r.res.msgCancel], [mode, { add: [], modify: [], remove: [], [mode]: [idGood] }, ''])
             assert.strict.deepEqual(sortById(r.res.failed), sortById(idsOdd.map((id) => ({ id, mode, event: evNames[mode].event, msg: evNames[mode].msgFail }))))
-            assert.strict.deepEqual(sortById(r.evs.filter((v) => v.type === 'error')), sortById(idsOdd.map((id) => ({ type: 'error', event: evNames[mode].event, id, msg: msgName }))))
+            assert.strict.deepEqual(sortById(r.evs.filter((v) => v.type === 'error')), sortById(idsOdd.map((id) => ({ type: 'error', event: evNames[mode].event, id, msg: msgNameOf(mode) }))))
         }
 
         try {
@@ -304,7 +308,7 @@ describe('itemId', function() {
             let before = snap(env.fdOuter)
             let r = await run(env, argsColon[mode]())
             assert.strict.deepEqual(snap(env.fdOuter), before)
-            chkAllFail(r, mode, idsColon, msgName)
+            chkAllFail(r, mode, idsColon)
         })
     })
 
@@ -341,7 +345,7 @@ describe('itemId', function() {
             assert.strict.deepEqual(r.res.success, { add: [], modify: [], remove: [], [mode]: [idGood] })
             let sortById = (vs) => _.sortBy(vs, 'id')
             assert.strict.deepEqual(sortById(r.res.failed), sortById(idsWinChar.map((id) => ({ id, mode, event: evNames[mode].event, msg: evNames[mode].msgFail }))))
-            assert.strict.deepEqual(sortById(r.evs.filter((v) => v.type === 'error')), sortById(idsWinChar.map((id) => ({ type: 'error', event: evNames[mode].event, id, msg: msgName }))))
+            assert.strict.deepEqual(sortById(r.evs.filter((v) => v.type === 'error')), sortById(idsWinChar.map((id) => ({ type: 'error', event: evNames[mode].event, id, msg: msgNameOf(mode) }))))
 
             let expected = mode === 'remove' ? _.omit(before, [idGood, `${idGood}/old.json`]) : { ..._.omit(before, [`${idGood}/old.json`]), ...resFolderOf(idGood, cNew) }
             assert.strict.deepEqual(snap(env.fds.fdResult), expected)
@@ -370,7 +374,7 @@ describe('itemId', function() {
         let before = snap(env.fdOuter)
         for (let p of ['linux', 'darwin', 'win32']) {
             let r = await withPlatform(p, () => run(env, { cur: [keeper, ...toItems(ids, 'old')], att: [keeper] }))
-            chkAllFail(r, 'remove', ids, msgName)
+            chkAllFail(r, 'remove', ids)
             assert.strict.deepEqual([p, snap(env.fdOuter)], [p, before])
         }
         assert.strict.deepEqual(process.platform, real)
@@ -413,7 +417,7 @@ describe('itemId', function() {
         assert.strict.deepEqual(snap(env.fds.fdResult), before)
     })
 
-    it('test itemId: fdResult為磁碟機相對路徑時組出之路徑不在fdResult內, 該項列failed(僅Windows)', async function() {
+    it('test itemId: fdResult為磁碟機相對路徑時, 為呼叫當下該磁碟之工作目錄(sgud/rule R-WT-06), 刪除項只刪除該處之結果資料夾(僅Windows)', async function() {
         if (process.platform !== 'win32') {
             this.skip() //磁碟機相對路徑僅Windows有
         }
@@ -422,9 +426,11 @@ describe('itemId', function() {
         let idGhost = `tweqmp-itemId-${process.pid}-${Date.now().toString(36)}`
         assert.ok(!fs.existsSync(`${drive}/${idGhost}`), '磁碟根目錄不得已有同名項目')
 
-        //'C:'指該磁碟之目前工作目錄: 八個工作資料夾互相包含者由w-dwdata-ftp於建構時拒絕, 故執行期間切至不含其他工作資料夾之空資料夾, 其他工作資料夾改給絕對路徑
+        //'C:'指該磁碟之目前工作目錄: 八個工作資料夾互相包含者由w-dwdata-ftp於建構時拒絕, 故執行期間切至不含其他工作資料夾之資料夾, 其他工作資料夾改給絕對路徑
         let fdCwd = path.resolve(`${env.base}/cwd`)
-        fs.mkdirSync(fdCwd, { recursive: true })
+        fs.mkdirSync(`${fdCwd}/${idGhost}`, { recursive: true })
+        fs.writeFileSync(`${fdCwd}/${idGhost}/old.json`, 'old', 'utf8')
+        fs.mkdirSync(`${fdCwd}/keep`)
         env.fds = _.mapValues(env.fds, (fd) => path.resolve(fd))
         let cwdOri = process.cwd()
         process.chdir(fdCwd)
@@ -436,8 +442,8 @@ describe('itemId', function() {
                 att: [keeper],
                 opt: { fdResult: drive },
             })
-            chkAllFail(r, 'remove', [idGhost], msgInside)
-            assert.deepStrictEqual(fs.readdirSync(fdCwd), [], '磁碟機相對路徑所指之資料夾不得有寫入')
+            assert.deepStrictEqual([r.res.success, r.res.failed], [{ add: [], modify: [], remove: [idGhost] }, []])
+            assert.deepStrictEqual(fs.readdirSync(fdCwd), ['keep'], '只刪除磁碟機相對路徑所指資料夾內之該項')
         }
         finally {
             process.chdir(cwdOri)

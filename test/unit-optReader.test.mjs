@@ -80,8 +80,11 @@ describe('optReader', function() {
         }
     })
 
-    it('接線: 8個資料夾鍵(寫入、清空或刪除目標)各經rdFd(rd.strictPath, 拒純空白)讀取恰1處, 不以rd(寬鬆讀取)與rd.read讀取', function() {
-        assert.ok(/\brd\.strictPath\(key, def, \{ nonBlank: true \}\)/.test(code), 'rdFd須以rd.strictPath讀取並檢測(空字串、純空白、含NUL)')
+    it('接線: 8個資料夾鍵(寫入、清空或刪除目標)各經rdFd(rd.strictPath, 拒純空白與不能建立之名稱, 檢測後轉為絕對路徑)讀取恰1處, 不以rd(寬鬆讀取)與rd.read讀取', function() {
+        assert.ok(/\breturn fsGetAbsPath\(rd\.strictPath\(key, def, \{ nonBlank: true, winName: true \}\)\)/.test(code), 'rdFd須以rd.strictPath讀取並檢測(空字串、純空白、含NUL、不能建立之名稱), 檢測後才轉為絕對路徑(規則R-WT-06)')
+        assert.ok(/import fsGetAbsPath from 'wsemi\/src\/fsGetAbsPath\.mjs'/.test(code), '須匯入wsemi之fsGetAbsPath')
+        let nAbs = [...code.matchAll(/\bfsGetAbsPath\(/g)].length
+        assert.ok(nAbs === 1, `fsGetAbsPath須恰於rdFd內呼叫1處(實際${nAbs})`)
         assert.ok(!/\bchkPath\b/.test(code), '路徑檢測皆經rd.strictPath, 不另自行檢測')
         for (let k of keysFd) {
             let n = [...code.matchAll(new RegExp(`\\brdFd\\('${k}',`, 'g'))].length

@@ -1480,11 +1480,12 @@ describe('fsError', function() {
         assert.strict.deepEqual(walk(fdTgt), { 'keep.txt': 'keep' })
     })
 
-    it('test fsError: 下載階段之工作資料夾(fdDwStorageTemp、fdDwStorage、fdDwAttime)為掛載點型目錄連結時, 本輪取消且不改動連結目標, 換回實體資料夾後下輪成功(僅Windows)', async function() {
+    //R-FSE-06: fdDwStorageTemp、fdDwStorage於下載階段失敗而取消該輪; fdDwAttime、fdDwCurrent本身為連結者由w-dwdata-ftp(1.1.96起)於建構時拒絕
+    it('test fsError: 工作資料夾為掛載點型目錄連結時, fdDwStorageTemp、fdDwStorage者本輪取消, fdDwAttime、fdDwCurrent者於建構時以固定訊息reject, 皆不改動連結目標, 換回實體資料夾後下輪成功(僅Windows)', async function() {
         if (process.platform !== 'win32') {
             this.skip() //掛載點型目錄連結僅Windows有
         }
-        for (let k of ['fdDwStorageTemp', 'fdDwStorage', 'fdDwAttime']) {
+        for (let k of ['fdDwStorageTemp', 'fdDwStorage', 'fdDwAttime', 'fdDwCurrent']) {
             let env = await initEnv(`base-${k}`)
             setSrv(env, { [fnA]: cA1 })
             fs.rmSync(env.fds[k], { recursive: true })
@@ -1492,9 +1493,15 @@ describe('fsError', function() {
             mkTarget(fdTgt)
             mkMountLink(fdTgt, env.fds[k])
 
-            let r1 = await run(env)
-            assert.strict.deepEqual([k, r1.res], [k, resOf({ msgCancel: 'error at proc-callfun-download' })])
-            assert.strict.deepEqual([k, r1.result], [k, {}])
+            if (k === 'fdDwAttime' || k === 'fdDwCurrent') {
+                let msg = await run(env).then(() => 'resolved', (err) => err.message)
+                assert.strict.deepEqual([k, msg], [k, `invalid ${k}: must not be a symbolic link or junction`])
+            }
+            else {
+                let r1 = await run(env)
+                assert.strict.deepEqual([k, r1.res], [k, resOf({ msgCancel: 'error at proc-callfun-download' })])
+            }
+            assert.strict.deepEqual([k, walk(env.fds.fdResult)], [k, {}])
             assert.ok(isMountLink(env.fds[k]), '連結須保留')
             assert.strict.deepEqual([k, walk(fdTgt)], [k, { 'keep.txt': 'keep' }])
 

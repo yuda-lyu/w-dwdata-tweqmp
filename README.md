@@ -158,10 +158,14 @@ The observation time in the data file is UTC+0. `parseData` returns it as Taiwan
 #### Result folders and item ids
 The default functions keep one folder `fdResult/<id>` per item. The default `funAdd` and `funModify` write the new result atomically (a temporary file renamed into place) and remove the other entries of that folder only after the write succeeds, so the existing result is kept when writing fails.
 
-The default `funAdd`, `funModify` and `funRemove` require the item id to be a single name: converted to a string it must not be empty, `'.'` or `'..'`, must not contain `/`, a backslash, a NUL character, a colon (`:`), any of `<` `>` `"` `|` `?` `*` or a control character (U+0001 to U+001F), must not end with a dot or a space, must not be a reserved device name of Windows (such as `CON`, also with an extension such as `nul.txt`), and `fdResult/<id>` must lie inside `fdResult`. These rules are the same on every platform. Otherwise the item is listed in `failed` and no file is touched; the other items of the round are processed as usual. The exception is an id that is not a non-empty string or a finite number (such as `''`, `null`, `undefined` or `NaN`): when the download list or the current list holds such an item, the round is cancelled in the comparison step of `w-data-scheduler` (`msgCancel` is `error at proc-compare`) and the item is not listed in `failed`, so `funAdd`, `funModify` and `funRemove` are not called for any item. Data file names downloaded by the default `funDownload` satisfy this.
+The default `funAdd`, `funModify` and `funRemove` require the item id to be a single name: converted to a string it must not be empty, `'.'` or `'..'`, must not contain `/`, a backslash, a NUL character, a colon (`:`), any of `<` `>` `"` `|` `?` `*` or a control character (U+0001 to U+001F), must not end with a dot or a space, must not be a reserved device name of Windows (such as `CON`, also with an extension such as `nul.txt`), and `fdResult/<id>` must lie inside `fdResult`. These rules are the same on every platform. Otherwise the item is listed in `failed` and no file is touched; the other items of the round are processed as usual. For new and changed items `w-dwdata-builder` checks the id first (`invalid primary key value: must be a single file or folder name`), so your own `funAdd` and `funModify` are not called for such an item either; it also rejects an id for which `<id>.json` is longer than 255 characters, and an id that differs from an earlier one in the download list only in letter case. Removed items are not checked by it, and the message of the default `funRemove` is `invalid id: must be a single file or folder name`. The exception is an id that is not a non-empty string or a finite number (such as `''`, `null`, `undefined` or `NaN`): when the download list or the current list holds such an item, the round is cancelled in the comparison step of `w-data-scheduler` (`msgCancel` is `error at proc-compare`) and the item is not listed in `failed`, so `funAdd`, `funModify` and `funRemove` are not called for any item. Data file names downloaded by the default `funDownload` satisfy this.
 
 #### Folder options, `timeToleranceRemove` and `opt`
 The folders that are written, emptied or deleted are never replaced by a default when the given value is invalid. These are the folder options `fdTagRemove`, `fdDwStorageTemp`, `fdDwStorage`, `fdDwAttime`, `fdDwCurrent`, `fdResult`, `fdTaskCpActualSrc` and `fdTaskCpSrc` (this package has no folder option that is only read). A value that is given but invalid (not a string, an empty string, a string made only of white space, a path with a part made only of white space such as `a/ /b`, a string containing NUL, or a getter that throws) makes the returned promise reject with a fixed message that does not contain the value, `invalid opt.<key>: must be a non-empty string`, `invalid opt.<key>: must be a non-blank string` (only white space), `invalid opt.<key>: must not contain a blank path segment` (a part of the path is only white space) or `invalid opt.<key>: must not contain a NUL character`, before anything is created, emptied, downloaded or written. `undefined` and `null` count as not given and the default is used. The folders are created by `w-dwdata-ftp` only after every option has been checked.
+
+On Windows a folder option is also rejected, in the same way, when a part of its path is a name that cannot be created: `invalid opt.<key>: must not contain a name that is reserved on Windows or ends with a dot or space` (such as `con` or `a.`) or `invalid opt.<key>: must not contain a name with control characters or <>:"|?*` (`... must not contain a parent folder name with ...` when it is not the last part).
+
+A relative folder, also a default one, is the folder under the working directory at the time of the call. Changing the working directory of the process later (`process.chdir`) does not change where a round downloads, compares, writes results or deletes.
 
 `timeToleranceRemove` (milliseconds; `0`, the default, turns the debounce of deletions off) only delays removing the trigger task record of a deletion (in `fdTaskCpSrc`). It does not delay the deletion: `funRemove` is called in the same round in which an item is judged as removed, so the default one deletes `fdResult/<id>` even when the item is missing from the list of a custom `funDownload` only for a short time (see 〈不適用〉, *not suitable for*, in the README of `w-data-scheduler`). It affects deletion tasks, so it is never replaced by a default either: it must be an integer from `0` to `Number.MAX_SAFE_INTEGER`, as a number or a decimal string. Any other given value (for example `Infinity`, `'0x10'`, a negative number, a fraction, a non-numeric value, or a getter that throws) rejects with `invalid opt.timeToleranceRemove: must be a non-negative safe integer`, before anything is created. `undefined` and `null` count as not given.
 
@@ -239,6 +243,20 @@ console.log(JSON.stringify(await run()))
 
 ## Breaking changes
 
+### Relative folders are fixed when the function is called
+Applies to the release after 1.1.92.
+
+- **Before**: a relative folder option, also a default one, was resolved each time it was used. When the program changed its working directory (`process.chdir`) after the call, the default `funAdd`, `funModify` and `funRemove` read, wrote and deleted under the new working directory: files of the same names there were replaced or deleted, and the results in the original folder were not updated.
+- **After**: each folder option is turned into an absolute path at the time of the call, and the whole round works there. Absolute paths are used as given. On Windows a path such as `C:` or `C:a` is the working directory of that drive at the time of the call, so `fdResult: 'C:'` no longer makes every item fail with `invalid id: result folder must be inside fdResult`.
+- **Migration**: none if the working directory does not change. If your program changed it on purpose to move the output, give the folders of each call instead.
+
+### Folder names that Windows cannot create are rejected, and other changes that come with `w-dwdata-ftp` 1.1.97
+Applies to the release after 1.1.92.
+
+- **Names that Windows cannot create** (only on Windows). Before: a folder option such as `con`, `a.` or `a|b` passed the check of this package. After: the returned promise rejects with one of the messages in 〈Folder options, `timeToleranceRemove` and `opt`〉 before anything is created. Migration: use names that Windows can create.
+- **`fdDwAttime` and `fdDwCurrent` must not be links.** Before: a symbolic link or a junction was accepted, or the round was cancelled. After: the returned promise rejects with `invalid fdDwAttime: must not be a symbolic link or junction` (or the same message for `fdDwCurrent`) before anything is created. A link in a parent folder is still accepted. Migration: give the real folder.
+- **The ids of new and changed items are checked before `funAdd` and `funModify` are called**, also when they are your own functions. Before: only the default functions checked the id, with the message `invalid id: must be a single file or folder name`. After: the item is listed in `failed` with the `error` event message `invalid primary key value: must be a single file or folder name`; the rules are in 〈Result folders and item ids〉. Migration: let your own `funDownload` give ids that follow the rules.
+
 ### Station codes and names are kept as text, and the header line is not a county
 Applies to the release after 1.1.91.
 
@@ -250,7 +268,7 @@ Applies to the release after 1.1.91.
 Applies to the release after 1.1.91.
 
 - **Before**: the check of the default `funAdd`, `funModify` and `funRemove` depended on the platform. A colon, `<` `>` `"` `|` `?` `*` and control characters were rejected only on Windows. Names ending with a dot or a space and reserved device names passed the check everywhere: on Windows `funAdd` and `funModify` then failed with `failed to create result folder` (or `failed to write result file`) while `funRemove` deleted the folder, and reserved names with an extension (such as `con.a`) were processed.
-- **After**: on every platform all these ids are listed in `failed` with `invalid id: must be a single file or folder name`, and no file is touched. For such ids `w-dwdata-builder` does not write a record to `fdDwCurrent` on any platform either. The other items of the round are processed as usual. The names of the data files of the Taiwan CWA satisfy the rules.
+- **After**: on every platform all these ids are listed in `failed` with `invalid id: must be a single file or folder name` (after 1.1.92 new and changed items have another message, see above), and no file is touched. For such ids `w-dwdata-builder` does not write a record to `fdDwCurrent` on any platform either. The other items of the round are processed as usual. The names of the data files of the Taiwan CWA satisfy the rules.
 - **Migration**: let your own `funDownload` and `funGetCurrent` give ids that follow the rules in 〈Result folders and item ids〉. Delete a folder `fdResult/<id>` that an earlier version left under such a name by hand, for example with `fsDeleteFolder` of `wsemi`.
 
 ### Every failure to read the kind of a path makes the item fail
@@ -348,7 +366,7 @@ Applies to the release after 1.1.49.
 ### Item ids must be a single name
 Applies to the release after 1.1.49.
 
-- **After**: the default `funAdd`, `funModify` and `funRemove` list an item as failed, without touching any file, when its id is not a single name, or on Windows contains a colon (`:`) (`invalid id: must be a single file or folder name`), or when `fdResult/<id>` is not inside `fdResult` (`invalid id: result folder must be inside fdResult`, for example when `fdResult` is a drive-relative path such as `C:`).
+- **After**: the default `funAdd`, `funModify` and `funRemove` list an item as failed, without touching any file, when its id is not a single name, or on Windows contains a colon (`:`) (`invalid id: must be a single file or folder name`), or when `fdResult/<id>` is not inside `fdResult` (`invalid id: result folder must be inside fdResult`, for example when `fdResult` is a drive-relative path such as `C:`; after 1.1.92 such a path is the working directory of that drive at the time of the call).
 - **Migration**: a custom `funDownload` or `funGetCurrent` used with the default functions must give such ids.
 
 ### Item ids with characters that Windows does not allow are rejected
@@ -365,7 +383,7 @@ Applies to the release after 1.1.51 (`wsemi` 1.9.86 or later).
 - **After**: such a junction that points outside its parent folder is treated like any other link (one that points to another entry of the same parent folder was not detected by the `wsemi` of that release; with `wsemi` 1.9.106 it is treated as a link too).
   - When `fdResult/<id>` is such a junction, the default `funAdd`, `funModify` and `funRemove` list the item as failed and leave both the junction and its target unchanged.
   - When such a junction is an entry inside `fdResult/<id>`, the default `funAdd` and `funModify` remove only the junction itself, as before.
-  - When `fdDwStorageTemp`, `fdDwStorage` or `fdDwAttime` is such a junction, a round with the default `funDownload` is cancelled (`msgCancel` is `error at proc-callfun-download`).
+  - When `fdDwStorageTemp`, `fdDwStorage` or `fdDwAttime` is such a junction, a round with the default `funDownload` is cancelled (`msgCancel` is `error at proc-callfun-download`; after 1.1.92 `fdDwAttime` is rejected when the function is called).
 - **Migration**: replace such junctions with real folders.
 
 ### Unusable task state folders or records are no longer ignored

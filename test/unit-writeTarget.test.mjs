@@ -7,7 +7,7 @@ import genEqContent from './lib/genEqContent.mjs'
 
 
 //寫入、清空或刪除目標之路徑opt與刪除任務之防抖時長(規則R-WT; dspec輸入參數之檢測機制 §4 K3「寫入或刪除目標之路徑opt比照」):
-//決定寫入、清空或刪除之目標夾之路徑鍵給了而無效(非字串、空字串、純空白、含NUL、讀取拋錯)即拒絕(固定訊息、V19、不回顯, 先於任何建夾、清空或寫檔), null與undefined視為未給而用預設;
+//決定寫入、清空或刪除之目標夾之路徑鍵給了而無效(非字串、空字串、純空白、含NUL、讀取拋錯, Windows另含不能建立之名稱)即拒絕(固定訊息、V19、不回顯, 先於任何建夾、清空或寫檔), null與undefined視為未給而用預設;
 //timeToleranceRemove影響刪除任務, 亦為K3例外: 給了而無效即拒, 未給為0; opt本身給了而非一般物件(陣列、函數、字串、類別實例、已撤銷之Proxy等)即拒(V4, 本函數讀嚴格鍵)
 //本檔將行程之工作目錄切到沙盒內之cwd夾(預設資料夾落於其內, 結束時還原並刪除), 以其目錄樹之前後比對驗證「未動任何預設夾」
 describe('writeTarget', function() {
@@ -27,6 +27,8 @@ describe('writeTarget', function() {
     let msgBlank = (name) => `invalid ${name}: must be a non-blank string`
     let msgSeg = (name) => `invalid ${name}: must not contain a blank path segment`
     let msgNul = (name) => `invalid ${name}: must not contain a NUL character`
+    let msgOdd = (name) => `invalid ${name}: must not contain a name that is reserved on Windows or ends with a dot or space`
+    let msgChar = (name) => `invalid ${name}: must not contain a name with control characters or <>:"|?*`
     let msgOpt = 'invalid opt: must be a readable object'
     let msgTol = 'invalid opt.timeToleranceRemove: must be a non-negative safe integer'
 
@@ -41,6 +43,9 @@ describe('writeTarget', function() {
         ['路徑末段為純空白(全形空格)', 'a/\u{3000}', msgSeg],
         ['含NUL之字串', 'a\u0000b', msgNul],
     ]
+    if (process.platform === 'win32') { //不能建立之名稱僅Windows拒(其他平台可建立)
+        badValues.push(['保留裝置名', 'con', msgOdd], ['上層以點結尾', './a./b', msgOdd], ['末段含|', './a|b', msgChar])
+    }
 
     //keeper, 兩清單皆有且相同之項, 使本次下載清單非空且該項不處理
     let keeper = { id: 'keeper', hash: 'k' }
@@ -142,7 +147,7 @@ describe('writeTarget', function() {
     //規格(dspec §4 K3): 寫入或刪除目標之路徑opt給了而無效即拒(固定訊息、V19、不回顯, 先於任何寫入或清除)
     for (let key of keysFd) {
 
-        it(`opt.${key}給了而無效(空字串、非字串、純空白、路徑中有一段為純空白、含NUL)即拒絕(固定訊息、不回顯), 先於任何建夾、清空、下載與寫檔, 未退回預設夾亦未建立名稱為空白之資料夾`, async function() {
+        it(`opt.${key}給了而無效(空字串、非字串、純空白、路徑中有一段為純空白、含NUL, Windows另含不能建立之名稱)即拒絕(固定訊息、不回顯), 先於任何建夾、清空、下載與寫檔, 未退回預設夾亦未建立名稱為空白之資料夾`, async function() {
             seedCwd()
             let nx = `${root}/${key}_nx`
             try {
@@ -314,8 +319,8 @@ describe('writeTarget', function() {
     })
 
     //st.fdDownloadTemp為w-ftp寫入下載暫存檔之資料夾(寫入目標), 由w-dwdata-ftp於入口檢測; 本套件不讀st, 但不得於其拒絕前先建夾
-    //純空白與純空白之路徑段是否拒收由w-dwdata-ftp之版本決定(其自身測試驗之), 不列入本套件之案
-    for (let [title, bad, fn] of badValues.filter((v) => v[2] !== msgBlank && v[2] !== msgSeg)) {
+    //純空白、純空白之路徑段與不能建立之名稱是否拒收由w-dwdata-ftp之版本決定(其自身測試驗之), 不列入本套件之案
+    for (let [title, bad, fn] of badValues.filter((v) => v[2] === msgEmpty || v[2] === msgNul)) {
 
         it(`st.fdDownloadTemp為${title}(使用預設下載函數)即拒絕, 先於本套件與其依賴之任何建夾與寫檔`, async function() {
             seedCwd()

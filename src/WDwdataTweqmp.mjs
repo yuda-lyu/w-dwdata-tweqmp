@@ -9,6 +9,7 @@ import fsWriteTextAtomic from 'wsemi/src/fsWriteTextAtomic.mjs'
 import chkFsResult from 'wsemi/src/chkFsResult.mjs'
 import isFileName from 'wsemi/src/isFileName.mjs'
 import isPathInside from 'wsemi/src/isPathInside.mjs'
+import fsGetAbsPath from 'wsemi/src/fsGetAbsPath.mjs'
 import WDwdataFtp from 'w-dwdata-ftp/src/WDwdataFtp.mjs'
 import parseData from './parseData.mjs'
 
@@ -64,7 +65,8 @@ let isIdName = (id) => {
  * 寫入失敗時既有結果完整保留
  *
  * 預設之funRemove、funAdd、funModify要求主鍵值id為單一名稱(字串化後非空、非'.'與'..'、不含'/'、反斜線、NUL、冒號、'<'、'>'、'"'、'|'、'?'、'*'與控制字元U+0001至U+001F、不以點或空白結尾、不為Windows之保留裝置名〔如'CON'，含加副檔名者如'nul.txt'〕；各平台同一規則)，且`fdResult/<id>`須嚴格位於fdResult內，不符者該項列為失敗且不碰任何檔案；例外：主鍵值不是非空字串或有限數字(如''、null、undefined、NaN)者，於比對階段取消該輪，不列入failed(w-data-scheduler之行為，msgCancel為'error at proc-compare'；下載清單或既有清單含此項皆然)：不呼叫funAdd、funModify與funRemove，不更新fdDwCurrent與fdDwStorage。
- * 舊版所留而名稱不符上述規則之結果資料夾不寫入亦不刪除，須自行刪除
+ * 舊版所留而名稱不符上述規則之結果資料夾不寫入亦不刪除，須自行刪除。
+ * 新增與變更項之主鍵值另由w-dwdata-builder先行判定(同上列規則，另不得使`<id>.json`逾255字元，亦不得與下載清單較前之項僅大小寫不同)，不符者該項列為失敗'invalid primary key value: must be a single file or folder name'，自給之funAdd與funModify亦不呼叫；刪除項不經該判定
  *
  * 預設之funRemove、funAdd、funModify，其檔案操作失敗時拋出固定訊息之錯誤(不帶路徑、主鍵值與原錯誤訊息，原錯誤帶系統錯誤碼者另設於code)，該項列為失敗、下輪重試；
  * 讀取下載檔失敗時該項同樣列為失敗(錯誤為Node原生錯誤)
@@ -84,6 +86,8 @@ let isIdName = (id) => {
  *
  * 寫入、清空或刪除目標之資料夾鍵(fdTagRemove、fdDwStorageTemp、fdDwStorage、fdDwAttime、fdDwCurrent、fdResult、fdTaskCpActualSrc、fdTaskCpSrc)與影響刪除任務之timeToleranceRemove，給了而無效(資料夾鍵為非字串、空字串、純空白、路徑中有一段為純空白、含NUL、讀取拋錯；timeToleranceRemove為非0至Number.MAX_SAFE_INTEGER之整數或其數字字串、讀取拋錯)時，
  * 本函數回傳之Promise即reject固定訊息(如'invalid opt.fdResult: must be a non-empty string'、'invalid opt.fdResult: must be a non-blank string'(純空白)、'invalid opt.fdResult: must not contain a blank path segment'(路徑中有一段為純空白，如'a/ /b')、'invalid opt.fdResult: must not contain a NUL character'、'invalid opt.timeToleranceRemove: must be a non-negative safe integer'，不含輸入值與原錯誤)，不改用預設，先於任何建立資料夾、清空、下載與寫檔；undefined與null視為未給，用預設。
+ * 資料夾鍵於Windows之路徑中有一段為不能建立之名稱者同樣reject：保留裝置名(如'con')或以點、空白結尾者為'invalid opt.fdResult: must not contain a name that is reserved on Windows or ends with a dot or space'，含控制字元或<>:"|?*者為'invalid opt.fdResult: must not contain a name with control characters or <>:"|?*'(該段為上層資料夾時為'... must not contain a parent folder name with ...')。
+ * 資料夾鍵之相對路徑(含預設)於呼叫當下轉為絕對路徑，其後使用端改變工作目錄(process.chdir)時，下載、比對、寫出結果與刪除仍只操作呼叫當下所指之資料夾；取不到工作目錄者不轉換。
  * opt給了而非一般物件(陣列、函數、字串、類別實例、已撤銷之Proxy等)亦reject'invalid opt: must be a readable object'；opt只讀一般物件之自有屬性、每鍵只取一次。本函數不自行建立資料夾，各資料夾由w-dwdata-ftp於全部檢測通過後建立。
  * 其餘鍵(srLog、useShowLog、funDownload、funGetCurrent、funAdd、funModify、funRemove)之處置不變：非預期之輸入視為未給(改用預設)。st(含st.fdDownloadTemp，預設下載函數之下載暫存資料夾)由w-dwdata-ftp檢測，無效同樣reject且先於任何建立資料夾；自給opt.funDownload時不使用亦不檢測
  *
@@ -212,11 +216,12 @@ let WDwdataTweqmp = async(st, opt = {}) => {
     let rd = getOptReader('w-dwdata-tweqmp WDwdataTweqmp', opt)
 
     //rdFd, 資料夾鍵一律為寫入、清空或刪除之目標(dspec輸入參數之檢測機制K3「寫入或刪除目標之路徑opt比照」): 未給(undefined、null)取預設,
-    //給了而無效(非原始字串、空字串、純空白、含NUL、讀取拋錯)即拋固定訊息(V19, 不回顯值, 不改用預設); 判定交wsemi之rd.strictPath, 與chkPath同一實作;
-    //須帶nonBlank, 純空白者經路徑解析為工作目錄下名稱為空白之資料夾, 不拒即被建立、寫入或清空;
-    //8個資料夾鍵與timeToleranceRemove須全數讀取檢測完成後才進入下載流程, 本函數不自行建立資料夾(建立由w-dwdata-ftp於其全部檢測通過後進行)
+    //給了而無效(非原始字串、空字串、純空白、路徑中有一段為純空白、含NUL、讀取拋錯)即拋固定訊息(V19, 不回顯值, 不改用預設); 判定交wsemi之rd.strictPath, 與chkPath同一實作;
+    //須帶nonBlank, 純空白者經路徑解析為工作目錄下名稱為空白之資料夾, 不拒即被建立、寫入或清空; 帶winName, 名稱不能建立者(判定同wsemi之建立資料夾函數)一併拒絕; 讀法同w-dwdata-ftp之rdFd;
+    //8個資料夾鍵與timeToleranceRemove須全數讀取檢測完成後才進入下載流程, 本函數不自行建立資料夾(建立由w-dwdata-ftp於其全部檢測通過後進行);
+    //檢測後轉為呼叫當下之絕對路徑(R-WT-06): 預設之funRemove、funAdd、funModify與刪除前之核對皆於等待之後才被呼叫, 只用該值即與w-dwdata-ftp之下載、比對恆在同一處, 不受工作目錄之改變影響
     let rdFd = (key, def) => {
-        return rd.strictPath(key, def, { nonBlank: true })
+        return fsGetAbsPath(rd.strictPath(key, def, { nonBlank: true, winName: true }))
     }
 
     //fdTagRemove, 暫存標記為刪除數據資料夾(w-data-scheduler寫入與刪除標記檔)
@@ -290,7 +295,7 @@ let WDwdataTweqmp = async(st, opt = {}) => {
         //fd
         let fd = `${fdResult}/${id}`
 
-        //check, 名稱檢查之外再核對組出之路徑(如fdResult為磁碟機相對路徑'C:'時, 組出之路徑落在磁碟根目錄)
+        //check, 名稱檢查之外再核對組出之路徑: fdResult已於呼叫當下轉為絕對路徑, 惟取不到工作目錄者為原字串, 其為磁碟機相對路徑'C:'時組出之路徑落在磁碟根目錄
         if (!isPathInside(fdResult, fd)) {
             throw new Error('invalid id: result folder must be inside fdResult')
         }
